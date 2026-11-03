@@ -1,5 +1,6 @@
 import { expect, test } from './test-fixtures';
 import type { Page } from './test-fixtures';
+import { useDocumentSnapshotZoom } from './fixtures/document-snapshot-zoom';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -237,6 +238,7 @@ test.describe('historical book acceptance fixture', () => {
     test.slow();
     test.setTimeout(180_000);
     await loadHistoricalFixture(page);
+    await useDocumentSnapshotZoom(page);
 
     const workspace = page.getByTestId('document-workspace');
     const sheet = page.getByTestId('document-workspace').getByTestId('document-page');
@@ -901,6 +903,7 @@ test.describe('historical book acceptance fixture', () => {
   test('aligns and masks the active first drop-cap fragment', async ({ page }) => {
     test.slow();
     await loadHistoricalFixture(page);
+    await useDocumentSnapshotZoom(page);
     await page.getByTestId('document-page-tab-0').click();
 
     const layout = page.locator('[data-document-span-layout]');

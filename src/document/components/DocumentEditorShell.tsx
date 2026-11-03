@@ -61,6 +61,7 @@ import {
   findDocumentImagePositions,
   getDocumentImageSpanDimensions,
   normalizeDocumentImageAttributes,
+  selectDocumentImageById,
   type DocumentImageAttributes,
   type DocumentImageMoveDirection,
   type DocumentImageReplaceRequest,
@@ -119,6 +120,12 @@ import {
   type DocumentPageOrientation,
 } from '../utils/documentPageOrientation';
 import { DEFAULT_DOCUMENT_PAPER_COLOR } from '../utils/documentColor';
+import { getDocumentImageSpanPlacement } from '../layout/imagePlacement';
+import {
+  pageRectangle,
+  viewportPoint,
+  viewportPointToPagePoint,
+} from '../layout/coordinateSpaces';
 import {
   getDocumentFolioNumber,
   resolveDocumentPhysicalMargins,
@@ -905,16 +912,19 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
       // newer overlay/reference/photo transition caused by the same pointer.
       setInteractionMode(createDocumentIdleMode(sessionIdentity, page?.id || null));
     }
-    setSelectionProjectionIfChanged((current) => ({
-      ...current,
-      mode: region ? 'text' : 'none',
-      pageId: page?.id || current.pageId,
-      textRegion: region,
-      imageIds: [],
-      primaryImageId: null,
-      groupId: null,
-      overlayId: null,
-    }));
+    setSelectionProjectionIfChanged((current) => {
+      if (!region && current.mode !== 'text') return current;
+      return {
+        ...current,
+        mode: region ? 'text' : 'none',
+        pageId: page?.id || current.pageId,
+        textRegion: region,
+        imageIds: [],
+        primaryImageId: null,
+        groupId: null,
+        overlayId: null,
+      };
+    });
   }, [page?.id, sessionIdentity, setInteractionMode, setSelectionProjectionIfChanged]);
 
   const setSelectedOverlayId = useCallback((overlayId: string | null) => {
@@ -2917,8 +2927,28 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
       selectedFlowImage.nodeType
     );
     if (imagePosition === null) return;
+    const pageRoot = exportRootRef.current;
+    const candidates = pageRoot?.querySelectorAll<HTMLElement>(
+      '[data-document-visible-image-id], .document-image-node[data-image-id]',
+    );
+    const owner = Array.from(candidates || []).find((element) => (
+      (element.dataset.documentVisibleImageId || element.dataset.imageId) === attributes.id
+      && element.getBoundingClientRect().width > 0
+    ));
+    const frame = owner?.querySelector<HTMLElement>('.document-image__frame') || owner;
+    if (!pageRoot || !frame) return;
+    const rootRect = pageRoot.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    const scale = rootRect.width / (page.size.widthIn * 96);
+    const origin = viewportPointToPagePoint(
+      viewportPoint(frameRect.left, frameRect.top),
+      viewportPoint(rootRect.left, rootRect.top),
+      scale,
+    );
+    // Conversion hands ownership to the overlay, not to the text selection
+    // left behind by deleting the node. Do not queue a PM focus after it.
+    editor.commands.blur();
     const removed = editor.chain()
-      .focus()
       .setNodeSelection(imagePosition)
       .deleteSelection()
       .run();
@@ -2931,10 +2961,10 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
       id: overlayId,
       assetId: attributes.assetId,
       altText: attributes.altText,
-      xPx: (physicalMargins?.leftIn ?? page.margins.innerIn) * 96 + 24,
-      yPx: page.margins.topIn * 96 + 140,
-      widthPx: attributes.widthPx,
-      heightPx: attributes.heightPx,
+      xPx: origin.xPx,
+      yPx: origin.yPx,
+      widthPx: frameRect.width / scale,
+      heightPx: frameRect.height / scale,
       placement,
       caption: attributes.caption,
       captionAlignment: attributes.captionAlignment,
@@ -2963,7 +2993,6 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
     addOverlay,
     onCommittedMutation,
     page,
-    physicalMargins,
     selectedFlowImage,
     setSelectedFlowImageId,
     setSelectedOverlayId,
@@ -3002,7 +3031,8 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
       !inserted
       || findDocumentImagePositions(editor, overlay.id).length !== 1
     ) return;
-    editor.commands.focus();
+    if (selectDocumentImageById(editor, overlay.id) === null) return;
+    editor.view.focus();
     notifyCommittedStructuredImageLayout(onCommittedMutation, page.id, overlay.id);
   }, [onCommittedMutation, page, removeOverlay]);
 
@@ -3122,6 +3152,24 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
         naturalWidth,
         naturalHeight,
       }, spanWidthPx);
+      const placement = getDocumentImageSpanPlacement({
+        frame: pageRectangle(
+          selectedOverlay.xPx,
+          selectedOverlay.yPx,
+          spanDimensions.widthPx,
+          spanDimensions.heightPx,
+        ),
+        bodyBounds: pageRectangle(
+          (physicalMargins?.leftIn ?? page.margins.innerIn) * 96,
+          page.margins.topIn * 96,
+          availableColumnWidth * page.columnCount
+            + page.columnGapPx * (page.columnCount - 1),
+          (page.size.heightIn - page.margins.topIn - page.margins.bottomIn) * 96,
+        ),
+        columnCount: page.columnCount,
+        columnGapPx: page.columnGapPx,
+        spanCount,
+      });
       const removed = removeOverlay(selectedOverlay.id, page.id);
       const remainingOverlay = useDocumentStore.getState().project?.pages
         .find((candidate) => candidate.id === page.id)
@@ -3138,15 +3186,10 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
         naturalHeight,
         wrap: 'span-columns',
         spanCount,
-        spanStartColumn: 1,
+        ...placement,
         wrapPaddingPx: 12,
         verticalSpacingPx: 12,
         verticalAnchor: 'page-position',
-        yPx: Math.max(
-          0,
-          selectedOverlay.yPx
-            - (physicalMargins?.topIn ?? page.margins.topIn) * 96
-        ),
         caption: selectedOverlay.caption || '',
         captionAlignment: selectedOverlay.captionAlignment,
         captionItalic: selectedOverlay.captionItalic,
@@ -3161,7 +3204,8 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
         && editor
         && findDocumentImagePositions(editor, selectedOverlay.id).length === 1
       ) {
-        editor.commands.focus();
+        if (selectDocumentImageById(editor, selectedOverlay.id) === null) return;
+        editor.view.focus();
         notifyCommittedStructuredImageLayout(
           onCommittedMutation,
           page.id,

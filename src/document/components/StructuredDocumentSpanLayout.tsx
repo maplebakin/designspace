@@ -2981,6 +2981,25 @@ export const StructuredDocumentSpanLayout = ({
     : null;
   const activeEditFragmentIds = activeTextEditTarget?.fragmentIds || [];
   const activeEditFragmentSignature = activeEditFragmentIds.join('|');
+  const maskedFragmentId = activeEditFragmentIds[0] || null;
+  const renderedBandHtml = useMemo(() => {
+    const html = new Map<string, string>();
+    if (!model || !maskedFragmentId) return html;
+    const band = model.textBands.find((candidate) => candidate.fragments.some(
+      (fragment) => fragment.id === maskedFragmentId,
+    ));
+    if (!band) return html;
+    const container = document.createElement('div');
+    container.innerHTML = band.html;
+    container.querySelectorAll<HTMLElement>('[data-document-fragment-id]')
+      .forEach((fragment) => {
+        if (fragment.dataset.documentFragmentId === maskedFragmentId) {
+          fragment.dataset.documentActiveEditFragment = 'true';
+        }
+      });
+    html.set(band.id, container.innerHTML);
+    return html;
+  }, [maskedFragmentId, model]);
 
   useLayoutEffect(() => {
     const root = layoutRef.current;
@@ -2994,49 +3013,6 @@ export const StructuredDocumentSpanLayout = ({
       '.document-flow-editor__content--structured-text-editing .document-flow-prosemirror'
     );
     if (!viewport || !liveSurface) return;
-
-    let canonicalMaskSignature: string | null = null;
-    const clearCanonicalFragmentMask = () => {
-      root.querySelectorAll<HTMLElement>(
-        '[data-document-fragment-id][data-document-active-edit-fragment="true"]'
-      ).forEach((fragment) => {
-        fragment.removeAttribute('data-document-active-edit-fragment');
-      });
-      canonicalMaskSignature = null;
-    };
-
-    const syncCanonicalFragmentMask = () => {
-      // A single live viewport replaces one canonical fragment. Keeping every
-      // selected continuation transparent would mask authored text without a
-      // live surface painting that region back.
-      const maskedFragmentId = activeEditFragmentIds[0] || '';
-      const activeIds = new Set(
-        maskedFragmentId ? [maskedFragmentId] : []
-      );
-      if (canonicalMaskSignature === maskedFragmentId) {
-        const maskedIds = new Set(
-          Array.from(root.querySelectorAll<HTMLElement>(
-            '[data-document-fragment-id][data-document-active-edit-fragment="true"]'
-          )).map((fragment) => fragment.dataset.documentFragmentId || '')
-        );
-        if (
-          maskedIds.size === activeIds.size
-          && (!maskedFragmentId || maskedIds.has(maskedFragmentId))
-        ) {
-          return;
-        }
-      }
-      root.querySelectorAll<HTMLElement>('[data-document-fragment-id]')
-        .forEach((fragment) => {
-          const active = activeIds.has(fragment.dataset.documentFragmentId || '');
-          if (active) {
-            fragment.setAttribute('data-document-active-edit-fragment', 'true');
-          } else {
-            fragment.removeAttribute('data-document-active-edit-fragment');
-          }
-        });
-      canonicalMaskSignature = maskedFragmentId;
-    };
 
     const rectSnapshot = (rect: DOMRect | null) => rect
       ? {
@@ -3066,7 +3042,6 @@ export const StructuredDocumentSpanLayout = ({
     };
 
     const clearActiveViewport = () => {
-      clearCanonicalFragmentMask();
       viewport.style.left = '';
       viewport.style.top = '';
       viewport.style.width = '';
@@ -3094,7 +3069,6 @@ export const StructuredDocumentSpanLayout = ({
         clearActiveViewport();
         return;
       }
-      syncCanonicalFragmentMask();
       const fragmentsById = new Map(
         model.textFragments.map((fragment) => [fragment.id, fragment])
       );
@@ -3177,6 +3151,35 @@ export const StructuredDocumentSpanLayout = ({
           }
         : { x: 0, y: 0 };
       liveSurface.style.transform = `translate(${alignmentOffset.x}px, ${alignmentOffset.y}px)`;
+      // The composed fragment is frozen during a typing burst. A translation
+      // can grow beyond that fragment without changing its authored identity.
+      // Pan only the native source within this viewport so the caret remains
+      // visible, while the other columns and image exclusions stay canonical.
+      const selection = editor.state.selection;
+      if (
+        selection.empty
+        && editor.isFocused
+        && viewportClientRect.width > 0
+        && viewportClientRect.height > 0
+      ) {
+        const nativeSelection = editorRoot.ownerDocument.getSelection();
+        const nativeRange = nativeSelection?.isCollapsed
+          && nativeSelection.rangeCount > 0
+          && liveSurface.contains(nativeSelection.anchorNode)
+          ? nativeSelection.getRangeAt(0).getBoundingClientRect()
+          : null;
+        const caret = nativeRange && nativeRange.height > 0
+          ? nativeRange
+          : editor.view.coordsAtPos(selection.head);
+        const inset = Math.min(2, viewportClientRect.height / 4);
+        const top = viewportClientRect.top + inset;
+        const bottom = viewportClientRect.bottom - inset;
+        const deltaY = caret.bottom > viewportClientRect.bottom
+          ? bottom - caret.bottom
+          : caret.top < viewportClientRect.top ? top - caret.top : 0;
+        alignmentOffset.y += deltaY / Math.max(0.05, editorScaleY);
+        liveSurface.style.transform = `translate(${alignmentOffset.x}px, ${alignmentOffset.y}px)`;
+      }
       const finalLiveRangeRect = measureLiveRange(liveRange);
       const viewportModel: ActiveStructuredFragmentViewport = {
         fragmentId: activeFragment.id,
@@ -3267,6 +3270,122 @@ export const StructuredDocumentSpanLayout = ({
     textEditing,
     viewScale,
   ]);
+
+  useEffect(() => {
+    const root = layoutRef.current;
+    const editorRoot = root?.closest<HTMLElement>('.document-flow-editor');
+    const viewport = editorRoot?.querySelector<HTMLElement>(
+      '.document-flow-editor__active-fragment-viewport',
+    );
+    if (!textEditing || !root || !editorRoot || !viewport) return undefined;
+    let gesture: {
+      pointerId: number;
+      anchor: number;
+      crossed: boolean;
+      x: number;
+      y: number;
+    } | null = null;
+    let frame: number | null = null;
+    let releasedDragPointerId: number | null = null;
+    const extendSelection = (active: NonNullable<typeof gesture>) => {
+      if (editor.isDestroyed) return;
+      const bounds = viewport.getBoundingClientRect();
+      const inside = active.x >= bounds.left && active.x <= bounds.right
+        && active.y >= bounds.top && active.y <= bounds.bottom;
+      const hit = inside
+        ? editor.view.posAtCoords({ left: active.x, top: active.y })?.pos
+        : resolveStructuredDocumentPositionAtPoint({
+            root,
+            editor,
+            clientX: active.x,
+            clientY: active.y,
+          });
+      if (hit === null || hit === undefined) return;
+      const head = inside ? hit : fragmentMappingRef.current?.mapping.map(hit) ?? hit;
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(
+        editor.state.doc,
+        clampStructuredDocumentPosition(editor, active.anchor),
+        clampStructuredDocumentPosition(editor, head),
+      )));
+    };
+    const scheduleSelection = (active: NonNullable<typeof gesture>) => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      // Native selection owns drags within the viewport. Once the pointer
+      // leaves it, extend through the composed page after the browser's own
+      // selection update, so the clipped PM source cannot collapse the range.
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        extendSelection(active);
+      });
+    };
+    const down = (event: globalThis.PointerEvent) => {
+      releasedDragPointerId = null;
+      gesture = null;
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+      if (event.button !== 0 || !(event.target instanceof Element)
+        || !editorRoot.contains(event.target)
+        || !event.target.closest('.document-flow-prosemirror')) return;
+      const position = editor.view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (!position) return;
+      gesture = {
+        pointerId: event.pointerId,
+        anchor: position.pos,
+        crossed: false,
+        x: event.clientX,
+        y: event.clientY,
+      };
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      const bounds = viewport.getBoundingClientRect();
+      gesture.x = event.clientX;
+      gesture.y = event.clientY;
+      gesture.crossed ||= event.clientX < bounds.left || event.clientX > bounds.right
+        || event.clientY < bounds.top || event.clientY > bounds.bottom;
+      if (gesture.crossed) scheduleSelection(gesture);
+    };
+    const end = (event: globalThis.PointerEvent) => {
+      if (gesture?.pointerId !== event.pointerId) return;
+      if (event.type === 'pointerup') {
+        if (gesture.crossed || !editor.state.selection.empty) {
+          releasedDragPointerId = event.pointerId;
+        }
+        if (gesture.crossed) scheduleSelection(gesture);
+      }
+      gesture = null;
+    };
+    const click = (event: globalThis.MouseEvent) => {
+      if (releasedDragPointerId === null) return;
+      if ('pointerId' in event && event.pointerId !== releasedDragPointerId) return;
+      releasedDragPointerId = null;
+      // The compatibility click can target the body region, which would
+      // otherwise replace this drag selection with a new caret placement.
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const cancel = () => {
+      gesture = null;
+      releasedDragPointerId = null;
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = null;
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('click', click, true);
+    window.addEventListener('pointercancel', cancel);
+    window.addEventListener('blur', cancel);
+    return () => {
+      cancel();
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('click', click, true);
+      window.removeEventListener('pointercancel', cancel);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [editor, model, textEditing]);
 
   useEffect(() => () => {
     clearDragVisualPreview();
@@ -4393,7 +4512,7 @@ export const StructuredDocumentSpanLayout = ({
                 onPointerMove={handleTextPointerMove}
                 onPointerUp={handleTextPointerUp}
                 onPointerCancel={handleTextPointerCancel}
-                dangerouslySetInnerHTML={{ __html: band.html }}
+                dangerouslySetInnerHTML={{ __html: renderedBandHtml.get(band.id) ?? band.html }}
               />
             ))}
           </div>

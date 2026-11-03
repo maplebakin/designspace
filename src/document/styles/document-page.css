@@ -1508,6 +1508,11 @@
  */
 .document-flow-editor__content--structured-source-single-column
   .document-flow-prosemirror {
+  /* A fixed-height CSS column container creates implicit overflow columns,
+     even with column-count: 1. Keep the native editing source in one vertical
+     flow; the fragment viewport follows its caret without repainting the page. */
+  height: auto;
+  min-height: 0;
   column-count: 1 !important;
   column-gap: 0;
   column-fill: auto;

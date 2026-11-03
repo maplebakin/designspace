@@ -35,10 +35,15 @@ test('keeps structured photo transform chrome aligned through group, crop, zoom,
   await expect(layout).toHaveAttribute('data-image-group-count', '1');
   const slots = layout.locator('[data-layout-role="occupied-columns"]');
   await expect(slots).toHaveCount(2);
+  const initialZoom = Number.parseInt(
+    await page.getByTestId('document-zoom-indicator').innerText(),
+    10,
+  );
   for (let index = 0; index < 6; index += 1) {
     await page.getByRole('button', { name: 'Zoom in' }).click();
   }
-  await expect(page.getByTestId('document-zoom-indicator')).toHaveText('101%');
+  await expect(page.getByTestId('document-zoom-indicator'))
+    .toHaveText(`${initialZoom + 60}%`);
   await slots.first().click();
   await expect(slots.first()).toHaveAttribute('data-image-selected', 'true');
   await page.getByLabel('Image width').fill('240');

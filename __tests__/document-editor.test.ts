@@ -1708,6 +1708,15 @@ describe('live document editor UI', () => {
       expect(screen.getByLabelText('Image layout mode')).not.toBeNull();
     });
 
+    // jsdom has no layout. Supply the visible frame that conversion must
+    // preserve rather than accepting a newly placed picture at default X/Y.
+    const image = document.querySelector<HTMLElement>('[data-image-id="flow-to-overlay"]')!;
+    const frame = image.querySelector<HTMLElement>('.document-image__frame')!;
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 240, 160));
+    vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 240, 160));
+    vi.spyOn(screen.getByTestId('document-export-root'), 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 816, 1056));
+
     fireEvent.change(screen.getByLabelText('Image layout mode'), {
       target: { value: 'front' },
     });
@@ -1715,6 +1724,8 @@ describe('live document editor UI', () => {
     await waitFor(() => {
       expect(screen.getByTestId('document-overlay-image')).not.toBeNull();
     });
+    expect(useDocumentStore.getState().project!.pages[0].overlayObjects[0])
+      .toMatchObject({ xPx: 100, yPx: 200, widthPx: 240, heightPx: 160 });
     expect(onCommittedMutation).toHaveBeenCalledTimes(1);
     expect(onCommittedMutation).toHaveBeenCalledWith({
       action: 'modify-structured-image-layout',

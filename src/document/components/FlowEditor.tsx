@@ -1014,7 +1014,11 @@ export const FlowEditor = ({
             // React state has committed. The transaction itself is authoritative
             // evidence that the user is editing text; do not let that first
             // character fall through to synchronous structured recomposition.
-            if (hasLiveTextSelection && !editingStructuredTextRef.current) {
+            if (
+              hasLiveTextSelection
+              && isPureTextInputTransaction(transaction)
+              && !editingStructuredTextRef.current
+            ) {
               editingStructuredTextRef.current = true;
               setEditingStructuredText(true);
             }

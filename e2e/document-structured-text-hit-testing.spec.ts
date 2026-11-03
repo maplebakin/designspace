@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './test-fixtures';
 import { createHistoricalBookFixtureProject } from '../src/document/fixtures/historicalBookFixtures';
+import { useDocumentSnapshotZoom } from './fixtures/document-snapshot-zoom';
 
 const loadHistoricalFixture = async (page: Page) => {
   const fixture = createHistoricalBookFixtureProject();
@@ -468,6 +469,7 @@ test.describe('structured text hit testing', () => {
   test('keeps canonical columns visible while a fragment-level ProseMirror edit surface is active', async ({ page }) => {
     test.slow();
     await loadHistoricalFixture(page);
+    await useDocumentSnapshotZoom(page);
     const layout = page.locator('[data-document-span-layout]');
     const body = page.locator('.document-flow-prosemirror');
     const before = await readLocalEditingPresentation(page);
@@ -861,38 +863,27 @@ test.describe('structured text hit testing', () => {
 
       const caretPoint = await getVisibleTextPoint(page, 3, 'start');
       await page.mouse.click(caretPoint.x, caretPoint.y);
-      const nativeCaret = await page.evaluate(() => {
+      // The live fragment is aligned on the next animation frame. Read the
+      // caret and viewport together after that handoff, not across two frames.
+      await expect.poll(() => page.evaluate(() => {
         const selection = window.getSelection();
         const range = selection && selection.rangeCount > 0
           ? selection.getRangeAt(0).getBoundingClientRect()
           : null;
+        const viewport = document.querySelector(
+          '.document-flow-editor__active-fragment-viewport',
+        )?.getBoundingClientRect();
+        const tolerance = 8;
         return {
           collapsed: Boolean(selection?.isCollapsed),
           text: selection?.toString() || '',
-          rect: range && {
-            left: range.left,
-            top: range.top,
-            right: range.right,
-            bottom: range.bottom,
-          },
+          visible: Boolean(range && viewport
+            && range.left >= viewport.left - tolerance
+            && range.right <= viewport.right + tolerance
+            && range.top >= viewport.top - tolerance
+            && range.bottom <= viewport.bottom + tolerance),
         };
-      });
-      expect(nativeCaret.collapsed).toBe(true);
-      expect(nativeCaret.text).toBe('');
-      const viewportBox = await page.locator(
-        '.document-flow-editor__active-fragment-viewport'
-      ).boundingBox();
-      expect(viewportBox).not.toBeNull();
-      expect(nativeCaret.rect).not.toBeNull();
-      const caretTolerance = 8;
-      expect(nativeCaret.rect!.left).toBeGreaterThanOrEqual(viewportBox!.x - caretTolerance);
-      expect(nativeCaret.rect!.right).toBeLessThanOrEqual(
-        viewportBox!.x + viewportBox!.width + caretTolerance
-      );
-      expect(nativeCaret.rect!.top).toBeGreaterThanOrEqual(viewportBox!.y - caretTolerance);
-      expect(nativeCaret.rect!.bottom).toBeLessThanOrEqual(
-        viewportBox!.y + viewportBox!.height + caretTolerance
-      );
+      })).toEqual({ collapsed: true, text: '', visible: true });
 
       const exclusionsBeforeImageClick = await layout.getAttribute(
         'data-layout-exclusions'
