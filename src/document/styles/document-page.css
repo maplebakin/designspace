@@ -1593,16 +1593,16 @@
   color: #1f1c18 !important;
 }
 
-.document-spanning-layout[data-text-editing="true"]
+.document-spanning-layout[data-text-editing="true"][data-active-edit-live-ready="true"]
   .document-span-layout__text-column
   [data-document-fragment-id][data-document-active-edit-fragment="true"],
-.document-spanning-layout[data-text-editing="true"]
+.document-spanning-layout[data-text-editing="true"][data-active-edit-live-ready="true"]
   .document-span-layout__text-column
   [data-document-fragment-id][data-document-active-edit-fragment="true"] * {
   color: transparent !important;
 }
 
-.document-spanning-layout[data-text-editing="true"]
+.document-spanning-layout[data-text-editing="true"][data-active-edit-live-ready="true"]
   .document-span-layout__text-column
   [data-document-fragment-id][data-document-active-edit-fragment="true"]::first-letter {
   color: transparent !important;

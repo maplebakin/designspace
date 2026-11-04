@@ -56,11 +56,15 @@ test('dragging a floated photo repositions it in the body text', async ({
   expect(regionBox).not.toBeNull();
   // Clicking empty body area must focus the editor (click-focus fix).
   await page.mouse.click(regionBox!.x + 40, regionBox!.y + 20);
+  await expect(bodyRegion.locator('.ProseMirror')).toBeFocused();
   for (const paragraph of ['Alpha Absatz.', 'Beta Absatz.', 'Gamma Absatz.']) {
     await page.keyboard.type(paragraph);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
   }
+  await expect.poll(async () => (await readBlockOrder(page)).filter(Boolean)).toEqual([
+    'Alpha Absatz.', 'Beta Absatz.', 'Gamma Absatz.',
+  ]);
   await page.keyboard.press('ControlOrMeta+Home');
   await page.getByTestId('document-image-file-input').setInputFiles({
     name: 'photo-a.png',

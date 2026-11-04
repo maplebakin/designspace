@@ -1,0 +1,7 @@
+dense book transform work {
+  dragTiming: { medianMs: 34, maxMs: 51 },
+  dragBuilds: 0,
+  resizeTiming: { medianMs: 34, maxMs: 48 },
+  resizeBuilds: 0,
+  resizeLayoutMs: 0
+}

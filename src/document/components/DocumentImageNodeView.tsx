@@ -37,6 +37,7 @@ type ImageMoveDragSession = {
   pointerId: number;
   ghost: HTMLElement;
   indicator: HTMLElement;
+  dispose?: () => void;
 };
 
 const IMAGE_MOVE_DRAG_THRESHOLD_PX = 6;
@@ -360,10 +361,15 @@ export const DocumentImageNodeView = ({
       ghost,
       indicator,
     };
+    let moveFrame: number | null = null;
+    let latestPoint = { x: event.clientX, y: event.clientY };
     const teardown = () => {
+      if (moveFrame !== null) window.cancelAnimationFrame(moveFrame);
+      moveFrame = null;
       window.removeEventListener('pointermove', onDragMove);
       window.removeEventListener('pointerup', onDragUp);
       window.removeEventListener('pointercancel', onDragCancel);
+      window.removeEventListener('blur', teardown);
       if (moveDragSessionRef.current === session) {
         moveDragSessionRef.current = null;
       }
@@ -373,8 +379,13 @@ export const DocumentImageNodeView = ({
     };
     const onDragMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== session.pointerId) return;
-      moveGhost(moveEvent.clientX, moveEvent.clientY);
-      updateMoveDragIndicator(session, moveEvent.clientX, moveEvent.clientY);
+      latestPoint = { x: moveEvent.clientX, y: moveEvent.clientY };
+      if (moveFrame !== null) return;
+      moveFrame = window.requestAnimationFrame(() => {
+        moveFrame = null;
+        moveGhost(latestPoint.x, latestPoint.y);
+        updateMoveDragIndicator(session, latestPoint.x, latestPoint.y);
+      });
     };
     const onDragUp = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== session.pointerId) return;
@@ -393,6 +404,8 @@ export const DocumentImageNodeView = ({
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragUp);
     window.addEventListener('pointercancel', onDragCancel);
+    window.addEventListener('blur', teardown);
+    session.dispose = teardown;
     moveDragSessionRef.current = session;
     updateMoveDragIndicator(session, event.clientX, event.clientY);
   };
@@ -427,8 +440,7 @@ export const DocumentImageNodeView = ({
   useEffect(() => () => {
     const session = moveDragSessionRef.current;
     moveDragSessionRef.current = null;
-    session?.ghost.remove();
-    session?.indicator.remove();
+    session?.dispose?.();
   }, []);
 
   const media = source && !sourceFailed ? (

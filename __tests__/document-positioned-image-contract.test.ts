@@ -232,6 +232,41 @@ const dispatchPointer = (
 };
 
 describe('positioned document image contract', () => {
+  it('previews fitted image groups without measuring the article text', async () => {
+    const groups: DocumentImageGroup[] = [{
+      id: 'preview-row', kind: 'row', childImageIds: ['preview-a', 'preview-b'],
+      gapPx: 20, sharedWidth: false,
+    }];
+    const { editor } = await renderFlowEditor({
+      content: {
+        type: 'doc',
+        content: [
+          textParagraph('Long translated article. '.repeat(400)),
+          positionedImage({ id: 'preview-a', spanStartColumn: 1, xOffsetPx: 0, yPx: 120, caption: '' }),
+          positionedImage({ id: 'preview-b', spanStartColumn: 1, xOffsetPx: 200, yPx: 120, caption: '' }),
+        ],
+      },
+      imageGroups: groups,
+    });
+    const args = [editor, 3, 24, 720, 640, { 'preview-a': { widthPx: 320 } }, {}, groups, 0, 'preview-page'] as const;
+    const preview = buildMultiDocumentSpanLayoutModel(...args, true)!;
+    const committed = buildMultiDocumentSpanLayoutModel(...args)!;
+    expect(preview.images).toEqual(committed.images);
+    expect(preview.textBands).toEqual([]);
+    expect(preview.structuredMeasurementCount).toBe(0);
+    expect(committed.structuredMeasurementCount).toBeGreaterThan(0);
+  });
+
+  it('does not dispatch another transaction when grabbing the selected image again', async () => {
+    const { editor } = await renderFlowEditor();
+    expect(selectDocumentImageById(editor, 'photo-left')).not.toBeNull();
+    const dispatch = vi.spyOn(editor.view, 'dispatch');
+    const selection = editor.state.selection;
+    expect(selectDocumentImageById(editor, 'photo-left')).toBe(selection.from);
+    expect(editor.state.selection).toBe(selection);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       cropMode: 'fit' as const,

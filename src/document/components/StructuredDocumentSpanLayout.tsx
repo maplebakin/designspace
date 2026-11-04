@@ -1340,14 +1340,19 @@ export const buildMultiDocumentSpanLayoutModel = (
   typographyOptions: StructuredDocumentTypographyOptions = {},
   imageGroups: readonly DocumentImageGroup[] = [],
   pagePositionOriginOffsetPx = 0,
-  pageId?: string
+  pageId?: string,
+  imageGeometryOnly = false,
 ): MultiDocumentSpanLayoutModel | null => {
   const positionedNodes: Array<{
     position: number;
     attributes: DocumentImageAttributes;
   }> = [];
   const flowImages: StructuredFlowImageLayout[] = [];
+  const previewIds = imageGeometryOnly
+    ? new Set(imageGroups.flatMap((group) => group.childImageIds))
+    : null;
   editor.state.doc.descendants((node, position) => {
+    if (previewIds && !previewIds.has(String(node.attrs.id))) return true;
     if (
       node.type.name === 'documentFlowImage'
       && node.attrs.wrap === 'span-columns'
@@ -1491,11 +1496,11 @@ export const buildMultiDocumentSpanLayoutModel = (
           element.getAttribute('data-wrap') === 'span-columns'
           && structuredIds.has(element.getAttribute('data-image-id') || '')
         ));
-      const flowTop = (
+      const isPagePositioned = attributes.verticalAnchor === 'page-position';
+      const flowTop = isPagePositioned ? 0 : (
         measurer.measure(semanticElements, columnWidthPx)
         - (startColumn - 1) * safeHeight
       );
-      const isPagePositioned = attributes.verticalAnchor === 'page-position';
       const isPageSpacePositioned = isPagePositioned
         && attributes.coordinateSpace === 'page';
       const requestedImageTopPx = isPagePositioned
@@ -1914,6 +1919,29 @@ export const buildMultiDocumentSpanLayoutModel = (
       StructuredTextBand,
       'html' | 'fragments' | 'documentFrom' | 'documentTo' | 'lineFrom' | 'lineTo'
     >> = [];
+    if (imageGeometryOnly) {
+      // A grouped resize needs fitted sibling frames and caption heights,
+      // but must never allocate or measure the article's text on each frame.
+      return {
+        images,
+        flowImages,
+        imageGroups: structuredGroups,
+        exclusions,
+        collisionRectangles,
+        collisionUnits,
+        textBands: [],
+        textFragments: [],
+        columnWidthPx,
+        columnGapPx: safeGap,
+        availableWidthPx: safeWidth,
+        availableHeightPx: safeHeight,
+        layoutContentHeightPx: safeHeight,
+        overflowing: unresolvedCollisionIds.size > 0,
+        unresolvedCollisionIds: [...unresolvedCollisionIds].sort(),
+        structuredMeasurementCount: measurementDiagnostics.count,
+        structuredMeasurementDurationMs: measurementDiagnostics.durationMs,
+      };
+    }
     for (let column = 1; column <= columnCount; column += 1) {
       const columnRectangle = columnRectangles[column - 1];
       const columnLeftPx = columnRectangle.leftPx;
@@ -2519,13 +2547,7 @@ export const StructuredDocumentSpanLayout = ({
   onCommitImageSize,
   onEditText,
 }: StructuredDocumentSpanLayoutProps) => {
-  const [previewOverrides, setPreviewOverrides] = useState<
-    Record<string, Partial<DocumentImageAttributes>>
-  >({});
   const [flowImageFrames, setFlowImageFrames] = useState<
-    Record<string, StructuredImageFrameGeometry>
-  >({});
-  const [flowImageResizePreview, setFlowImageResizePreview] = useState<
     Record<string, StructuredImageFrameGeometry>
   >({});
   const layoutRef = useRef<HTMLDivElement | null>(null);
@@ -2596,7 +2618,7 @@ export const StructuredDocumentSpanLayout = ({
         columnGapPx,
         availableWidthPx,
         availableHeightPx,
-        previewOverrides,
+        {},
         {
           typographyStyle: stableTypographyStyle,
           dropCap: stableDropCap,
@@ -2632,7 +2654,6 @@ export const StructuredDocumentSpanLayout = ({
       stableImageGroups,
       pagePositionOriginOffsetPx,
       pageId,
-      previewOverrides,
       revision,
       stableTypographyStyle,
       language,
@@ -2805,8 +2826,20 @@ export const StructuredDocumentSpanLayout = ({
   const pendingPreviewRef = useRef<{
     imageId: string;
     attributes: Partial<DocumentImageAttributes>;
+    flowFrame?: StructuredImageFrameGeometry;
   } | null>(null);
   const previewFrameRef = useRef<number | null>(null);
+  const latestResizePreviewRef = useRef<typeof pendingPreviewRef.current>(null);
+  const refreshResizePreviewRef = useRef<() => void>(() => undefined);
+  const resizePreviewStylesRef = useRef(new Map<HTMLElement, string | null>());
+  const resizePreviewDiagnosticsRef = useRef<Record<string, string | undefined> | null>(null);
+  const resizePreviewNodesRef = useRef(new Map<string, {
+    imageId: string;
+    frame: HTMLElement;
+    figure: HTMLElement | null;
+    media: HTMLElement | null;
+    chrome: HTMLElement | null;
+  }>());
   const finishResizeRef = useRef<(
     pointerId: number,
     cancelled: boolean
@@ -2948,12 +2981,6 @@ export const StructuredDocumentSpanLayout = ({
     }
   }, [flushDragVisualPreview]);
 
-  useEffect(() => {
-    if (dragRef.current || resizeRef.current || flowResizeRef.current) return;
-    setPreviewOverrides({});
-    setFlowImageResizePreview({});
-  }, [revision]);
-
   useLayoutEffect(() => {
     const pending = pendingDragCommitCleanupRef.current;
     if (!pending || !model) return;
@@ -3055,6 +3082,7 @@ export const StructuredDocumentSpanLayout = ({
           { blockIndex: null }
         ).setMeta('addToHistory', false));
       }
+      root.dataset.activeEditLiveReady = 'false';
       root.dataset.activeEditFragmentId = '';
       root.dataset.activeEditColumn = '';
       root.dataset.activeEditRegionId = '';
@@ -3181,6 +3209,16 @@ export const StructuredDocumentSpanLayout = ({
         liveSurface.style.transform = `translate(${alignmentOffset.x}px, ${alignmentOffset.y}px)`;
       }
       const finalLiveRangeRect = measureLiveRange(liveRange);
+      // Never remove the composed text until its native replacement can paint
+      // inside the active viewport. WebKit can report an empty source range
+      // while revealing a previously hidden contenteditable tree.
+      const liveReady = Boolean(finalLiveRangeRect
+        && finalLiveRangeRect.width > 0 && finalLiveRangeRect.height > 0
+        && finalLiveRangeRect.right > viewportClientRect.left
+        && finalLiveRangeRect.left < viewportClientRect.right
+        && finalLiveRangeRect.bottom > viewportClientRect.top
+        && finalLiveRangeRect.top < viewportClientRect.bottom);
+      root.dataset.activeEditLiveReady = String(liveReady);
       const viewportModel: ActiveStructuredFragmentViewport = {
         fragmentId: activeFragment.id,
         pageId: activeFragment.pageId,
@@ -3389,6 +3427,10 @@ export const StructuredDocumentSpanLayout = ({
 
   useEffect(() => () => {
     clearDragVisualPreview();
+    resizePreviewStylesRef.current.clear();
+    resizePreviewNodesRef.current.clear();
+    resizePreviewDiagnosticsRef.current = null;
+    latestResizePreviewRef.current = null;
     interactionIntentRef.current = null;
     pendingDragCommitCleanupRef.current = null;
     if (previewFrameRef.current === null) return;
@@ -3398,6 +3440,12 @@ export const StructuredDocumentSpanLayout = ({
       window.clearTimeout(previewFrameRef.current);
     }
   }, [clearDragVisualPreview]);
+
+  useLayoutEffect(() => {
+    // Save/selection chrome can render while a pointer is held. Restore the
+    // transient frame after React refreshes canonical image HTML, before paint.
+    if (resizeRef.current || flowResizeRef.current) refreshResizePreviewRef.current();
+  });
 
   useEffect(() => {
     const handlePointerUp = (event: globalThis.PointerEvent) => {
@@ -3486,20 +3534,106 @@ export const StructuredDocumentSpanLayout = ({
     const pending = pendingPreviewRef.current;
     if (!pending) return;
     pendingPreviewRef.current = null;
-    setPreviewOverrides((current) => ({
-      ...current,
-      [pending.imageId]: {
-        ...(current[pending.imageId] || {}),
-        ...pending.attributes,
-      },
-    }));
+    const slot = imageSlotRefs.current.get(pending.imageId);
+    const resize = resizeRef.current;
+    const flowResize = flowResizeRef.current;
+    if (!slot || (!resize && !flowResize)) return;
+    const width = pending.flowFrame?.widthPx ?? Number(pending.attributes.widthPx);
+    const height = pending.flowFrame?.heightPx ?? Number(pending.attributes.heightPx);
+    let frames = [{
+      imageId: pending.imageId,
+      widthPx: width,
+      heightPx: height,
+      leftPx: pending.flowFrame?.leftPx
+        ?? (resize ? resize.spanLeftPx + Number(pending.attributes.xOffsetPx) : 0),
+      topPx: pending.flowFrame?.topPx ?? resize?.topPx ?? 0,
+    }];
+    const groupId = resize
+      ? model.images.find((image) => image.imageId === pending.imageId)?.groupId
+      : null;
+    const group = imageGroups.find((candidate) => candidate.id === groupId);
+    if (group) {
+      const geometry = buildMultiDocumentSpanLayoutModel(
+        editor, columnCount, columnGapPx, availableWidthPx, availableHeightPx,
+        { [pending.imageId]: pending.attributes },
+        { typographyStyle: stableTypographyStyle, dropCap: stableDropCap, language },
+        [group], pagePositionOriginOffsetPx, pageId, true,
+      );
+      if (geometry) frames = geometry.images.map((image) => ({
+        imageId: image.imageId,
+        widthPx: image.renderedImageWidthPx,
+        heightPx: image.renderedImageHeightPx,
+        leftPx: image.imageLeftPx,
+        topPx: image.imageTopPx,
+      }));
+    }
+    frames.forEach((preview) => {
+      const slot = imageSlotRefs.current.get(preview.imageId);
+      if (!slot) return;
+      let nodes = resizePreviewNodesRef.current.get(preview.imageId);
+      if (!nodes || !nodes.frame.isConnected) {
+        const frame = pending.flowFrame
+          ? Array.from(layoutRef.current?.querySelectorAll<HTMLElement>(
+              '[data-document-structured-flow-image="true"]',
+            ) || []).filter((element) => element.dataset.imageId === preview.imageId)
+              .map((element) => element.matches('.document-image__frame')
+                ? element : element.querySelector<HTMLElement>('.document-image__frame'))
+              .find((element) => element && element.getBoundingClientRect().width > 0)
+          : slot.querySelector<HTMLElement>('.document-image__frame');
+        if (!frame) return;
+        const figure = frame.closest<HTMLElement>('.document-image');
+        nodes = {
+          imageId: preview.imageId,
+          frame,
+          figure,
+          media: frame.querySelector<HTMLElement>('.document-image__media'),
+          chrome: slot.querySelector<HTMLElement>('[data-document-image-frame-chrome="true"]'),
+        };
+        resizePreviewNodesRef.current.set(preview.imageId, nodes);
+      }
+      const setDimensions = (element: HTMLElement | null, includeHeight: boolean) => {
+        if (!element) return;
+        if (!resizePreviewStylesRef.current.has(element)) {
+          resizePreviewStylesRef.current.set(element, element.getAttribute('style'));
+        }
+        element.style.width = `${preview.widthPx}px`;
+        if (includeHeight) element.style.height = `${preview.heightPx}px`;
+      };
+      setDimensions(slot, Boolean(pending.flowFrame));
+      slot.style.left = `${preview.leftPx}px`;
+      slot.style.top = `${preview.topPx}px`;
+      setDimensions(nodes.figure, false);
+      if (nodes.figure) nodes.figure.style.maxWidth = `${preview.widthPx}px`;
+      setDimensions(nodes.frame, true);
+      setDimensions(nodes.media, true);
+      setDimensions(nodes.chrome, true);
+    });
+    const root = layoutRef.current;
+    if (root) {
+      root.dataset.imageResizing = 'true';
+      if (resize) {
+        const selectedFrame = frames.find((preview) => preview.imageId === pending.imageId)!;
+        resizePreviewDiagnosticsRef.current ??= {
+          renderedImageWidthPx: root.dataset.renderedImageWidthPx,
+          renderedImageHeightPx: root.dataset.renderedImageHeightPx,
+          imageLeftPx: root.dataset.imageLeftPx,
+          imageXOffsetPx: root.dataset.imageXOffsetPx,
+        };
+        root.dataset.renderedImageWidthPx = String(selectedFrame.widthPx);
+        root.dataset.renderedImageHeightPx = String(selectedFrame.heightPx);
+        root.dataset.imageLeftPx = String(selectedFrame.leftPx);
+        root.dataset.imageXOffsetPx = String(selectedFrame.leftPx - resize.spanLeftPx);
+      }
+    }
   };
 
   const schedulePreview = (
     imageId: string,
-    attributes: Partial<DocumentImageAttributes>
+    attributes: Partial<DocumentImageAttributes>,
+    flowFrame?: StructuredImageFrameGeometry,
   ) => {
-    pendingPreviewRef.current = { imageId, attributes };
+    pendingPreviewRef.current = { imageId, attributes, flowFrame };
+    latestResizePreviewRef.current = pendingPreviewRef.current;
     if (previewFrameRef.current !== null) return;
     previewFrameRef.current =
       typeof window.requestAnimationFrame === 'function'
@@ -3507,7 +3641,18 @@ export const StructuredDocumentSpanLayout = ({
         : window.setTimeout(applyPendingPreview, 0);
   };
 
-  const clearPreview = (imageId: string) => {
+  refreshResizePreviewRef.current = () => {
+    if (!latestResizePreviewRef.current) return;
+    if (previewFrameRef.current !== null) {
+      if (typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(previewFrameRef.current);
+      } else window.clearTimeout(previewFrameRef.current);
+    }
+    pendingPreviewRef.current = latestResizePreviewRef.current;
+    applyPendingPreview();
+  };
+
+  const clearPreview = () => {
     if (previewFrameRef.current !== null) {
       if (typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(previewFrameRef.current);
@@ -3517,12 +3662,22 @@ export const StructuredDocumentSpanLayout = ({
       previewFrameRef.current = null;
     }
     pendingPreviewRef.current = null;
-    setPreviewOverrides((current) => {
-      if (!(imageId in current)) return current;
-      const next = { ...current };
-      delete next[imageId];
-      return next;
+    latestResizePreviewRef.current = null;
+    resizePreviewStylesRef.current.forEach((style, element) => {
+      if (style === null) element.removeAttribute('style');
+      else element.setAttribute('style', style);
     });
+    resizePreviewStylesRef.current.clear();
+    resizePreviewNodesRef.current.clear();
+    const root = layoutRef.current;
+    if (root) {
+      root.dataset.imageResizing = 'false';
+      Object.entries(resizePreviewDiagnosticsRef.current || {}).forEach(([key, value]) => {
+        if (value === undefined) delete root.dataset[key];
+        else root.dataset[key] = value;
+      });
+    }
+    resizePreviewDiagnosticsRef.current = null;
   };
 
   const setStructuredTextSelection = (
@@ -3877,7 +4032,7 @@ export const StructuredDocumentSpanLayout = ({
     const preview = previewResizeRef.current;
     resizeRef.current = null;
     previewResizeRef.current = null;
-    clearPreview(resize.imageId);
+    clearPreview();
     if (resize.moved && !cancelled && preview) {
       onCommitImageSize(
         resize.position,
@@ -3966,9 +4121,6 @@ export const StructuredDocumentSpanLayout = ({
       widthPx: startFrame.widthPx,
       heightPx: startFrame.heightPx,
     };
-    setFlowImageResizePreview({
-      [image.imageId]: flowResizePreviewRef.current,
-    });
   };
 
   const handleFlowResizePointerMove = (
@@ -4008,7 +4160,7 @@ export const StructuredDocumentSpanLayout = ({
       heightPx: frame.heightPx * heightPx / startFrameHeight,
     };
     flowResizePreviewRef.current = preview;
-    setFlowImageResizePreview({ [resize.imageId]: preview });
+    schedulePreview(resize.imageId, { widthPx, heightPx }, preview);
   };
 
   const finishFlowResize = (pointerId: number, cancelled: boolean) => {
@@ -4020,7 +4172,7 @@ export const StructuredDocumentSpanLayout = ({
     const preview = flowResizePreviewRef.current;
     flowResizeRef.current = null;
     flowResizePreviewRef.current = null;
-    setFlowImageResizePreview({});
+    clearPreview();
     if (!cancelled && resize.moved && preview) {
       onCommitImageSize(
         resize.position,
@@ -4436,7 +4588,7 @@ export const StructuredDocumentSpanLayout = ({
       data-image-y-max-px={representativeImage?.maximumImageYPx}
       data-vertical-anchor={representativeImage?.attributes.verticalAnchor}
       data-image-selected={selectedImage || selectedFlowImage ? 'true' : 'false'}
-      data-image-resizing={resizeRef.current ? 'true' : 'false'}
+      data-image-resizing={resizeRef.current || flowResizeRef.current ? 'true' : 'false'}
       data-text-editing={textEditing ? 'true' : 'false'}
       data-active-edit-block-from={activeTextEditTarget?.blockFrom}
       data-active-edit-block-to={activeTextEditTarget?.blockTo}
@@ -4614,7 +4766,7 @@ export const StructuredDocumentSpanLayout = ({
       {model.flowImages.map((image) => {
         const frame = flowImageFrames[image.imageId];
         if (!frame) return null;
-        const framePreview = flowImageResizePreview[image.imageId] || frame;
+        const framePreview = frame;
         const imagePrimary = selectedImageId === image.imageId;
         const imageSelected = selectedImageIds.length > 0
           ? selectedImageIds.includes(image.imageId)
@@ -4622,6 +4774,7 @@ export const StructuredDocumentSpanLayout = ({
         return (
           <div
             key={`flow-hit-${image.imageId}`}
+            ref={(element) => setImageSlotRef(image.imageId, element)}
             className="document-span-layout__flow-image-hit-target"
             data-layout-role="flow-image-hit-target"
             data-image-id={image.imageId}

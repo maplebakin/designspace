@@ -115,6 +115,11 @@ export const selectDocumentImageById = (
   if (position === null || editor.isDestroyed) return null;
   const node = editor.state.doc.nodeAt(position);
   if (!node) return null;
+  if (
+    editor.state.selection instanceof NodeSelection
+    && editor.state.selection.from === position
+    && editor.state.selection.node === node
+  ) return position;
   try {
     editor.view.dispatch(
       editor.state.tr.setSelection(

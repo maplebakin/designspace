@@ -3131,6 +3131,7 @@ describe('live document editor UI', () => {
         pointerId: 21,
         clientX: 100,
       });
+      const buildsBeforeResize = layout.dataset.layoutModelBuildCount;
       dispatchTestPointer(handle, 'pointermove', {
         pointerId: 21,
         clientX: 160,
@@ -3155,7 +3156,8 @@ describe('live document editor UI', () => {
         5
       );
       expect(Number(layout.dataset.imageRegionHeightPx))
-        .toBeGreaterThan(originalRegionHeight);
+        .toBe(originalRegionHeight);
+      expect(layout.dataset.layoutModelBuildCount).toBe(buildsBeforeResize);
       const previewFigure = container.querySelector<HTMLElement>(
         '[data-layout-role="spanning-image"]'
       )!;
@@ -3183,6 +3185,8 @@ describe('live document editor UI', () => {
           heightPx: calculateDocumentImageHeight(expectedWidth, 1.6),
           yPx: 120,
         });
+        expect(Number(layout.dataset.imageRegionHeightPx))
+          .toBeGreaterThan(originalRegionHeight);
       });
       expect(onUpdate).toHaveBeenCalledTimes(1);
       expect(container.querySelectorAll(
