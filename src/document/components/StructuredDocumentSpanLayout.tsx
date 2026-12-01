@@ -3198,8 +3198,8 @@ export const StructuredDocumentSpanLayout = ({
       const currentPresentation = activeStructuredFragmentBlockKey.getState(editor.state);
       if (!editor.view.composing && (
         currentPresentation?.blockIndex !== currentFragmentBlockIndex
-        || (currentPresentation.fragmentFrom ?? null) !== fragmentFrom
-        || (currentPresentation.fragmentTo ?? null) !== fragmentTo
+        || (currentPresentation?.fragmentFrom ?? null) !== fragmentFrom
+        || (currentPresentation?.fragmentTo ?? null) !== fragmentTo
       )) {
         editor.view.dispatch(editor.state.tr.setMeta(
           activeStructuredFragmentBlockKey,
