@@ -648,28 +648,58 @@ export const FlowEditor = ({
   const editingStructuredTextRef = useRef(false);
   const overflowMeasurePendingRef = useRef(false);
   const structuredLayoutDirtyRef = useRef(false);
+  const structuredReflowTimerRef = useRef<number | null>(null);
   const reconcileStructuredLayoutRef = useRef<() => void>(() => undefined);
 
+  const cancelScheduledStructuredReflow = useCallback(() => {
+    if (structuredReflowTimerRef.current !== null) {
+      window.clearTimeout(structuredReflowTimerRef.current);
+      structuredReflowTimerRef.current = null;
+    }
+  }, []);
+
   const reconcileStructuredLayout = useCallback(() => {
+    cancelScheduledStructuredReflow();
     if (!structuredLayoutDirtyRef.current) return;
     structuredLayoutDirtyRef.current = false;
     setLayoutRevision((revision) => revision + 1);
-  }, []);
+  }, [cancelScheduledStructuredReflow]);
   reconcileStructuredLayoutRef.current = reconcileStructuredLayout;
 
   const scheduleStructuredLayoutReconcile = useCallback(() => {
     if (!hasStructuredSpanRef.current) return;
     structuredLayoutDirtyRef.current = true;
-    // The active ProseMirror surface is the live typing owner. A timeout here
-    // looks harmless in Chromium, but WebKit can spend long enough processing
-    // one multicolumn edit that the timeout fires between keystrokes. That
-    // rebuilds the canonical compositor in the middle of the burst and makes
-    // subsequent native input events queue behind it. Keep the dirty marker;
-    // reconcile when text editing ends or an operation explicitly needs the
-    // canonical page layout.
-    if (editingStructuredTextRef.current) return;
-    reconcileStructuredLayout();
-  }, [reconcileStructuredLayout]);
+    cancelScheduledStructuredReflow();
+    if (!editingStructuredTextRef.current) {
+      reconcileStructuredLayout();
+      return;
+    }
+
+    // Preserve native input during a typing burst. Recompose only after a
+    // generous quiet interval, increased for expensive pages. The prior
+    // short timeout regressed WebKit typing; this is a bounded idle policy,
+    // not synchronous whole-page composition on every keystroke.
+    const lastBuildMs = Number(rootRef.current?.querySelector(
+      '[data-document-span-layout]'
+    )?.getAttribute('data-last-layout-build-duration-ms')) || 0;
+    const delay = Math.min(4000, Math.max(1200, lastBuildMs * 4));
+    const reflowWhenReady = () => {
+      structuredReflowTimerRef.current = null;
+      const activeEditor = editorInstanceRef.current;
+      if (!activeEditor || activeEditor.isDestroyed || !hasStructuredSpanRef.current) return;
+      if (activeEditor.view.composing) {
+        structuredReflowTimerRef.current = window.setTimeout(reflowWhenReady, delay);
+        return;
+      }
+      // A recomposed fragment may have different boundaries. Resolve from
+      // the authoritative PM selection, not the old clicked fragment ID.
+      setActiveTextFragmentId(null);
+      reconcileStructuredLayout();
+    };
+    structuredReflowTimerRef.current = window.setTimeout(reflowWhenReady, delay);
+  }, [cancelScheduledStructuredReflow, reconcileStructuredLayout]);
+
+  useEffect(() => cancelScheduledStructuredReflow, [cancelScheduledStructuredReflow]);
 
   const updateTypingDiagnostics = useCallback(() => {
     const root = rootRef.current;
@@ -1126,6 +1156,7 @@ export const FlowEditor = ({
         if (selectedImage) reconcileStructuredLayoutRef.current();
       },
       onDestroy: () => {
+        cancelScheduledStructuredReflow();
         editorInstanceRef.current = null;
         imageIdentitySignatureRef.current = '';
         blockStructureSignatureRef.current = '';

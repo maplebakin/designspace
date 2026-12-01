@@ -33,6 +33,11 @@ export const createHistoricalTranslationProject = (): DocumentProjectPayload => 
     HISTORICAL_BOOK_FIXTURE_ASSET_IDS.page50Left,
     HISTORICAL_BOOK_FIXTURE_ASSET_IDS.page50Right,
   ];
+  for (const id of retainedAssetIds) {
+    if (!layout.assets?.[id] || !layout.assetMetadata?.[id]) {
+      throw new Error('The historical source photographs are unavailable.');
+    }
+  }
   const pages = layout.pages.map((page, index) => {
     const sourcePhotos = index === 1
       ? (page.bodyContent.content ?? []).filter((node) =>
@@ -64,8 +69,8 @@ export const createHistoricalTranslationProject = (): DocumentProjectPayload => 
     lastUpdated: now,
     document: { ...layout.document, language: 'en' },
     pages,
-    assets: Object.fromEntries(retainedAssetIds.map((id) => [id, layout.assets[id]])),
-    assetMetadata: Object.fromEntries(retainedAssetIds.map((id) => [id, layout.assetMetadata[id]])),
+    assets: Object.fromEntries(retainedAssetIds.map((id) => [id, layout.assets?.[id]])),
+    assetMetadata: Object.fromEntries(retainedAssetIds.map((id) => [id, layout.assetMetadata?.[id]])),
     activePageIndex: 0,
   }, { editorMode: 'document', projectId, projectName, now }) as DocumentProjectPayload;
 };
