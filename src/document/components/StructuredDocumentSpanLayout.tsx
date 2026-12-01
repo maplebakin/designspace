@@ -60,6 +60,8 @@ import type {
 
 type ActiveStructuredFragmentBlockState = Readonly<{
   blockIndex: number | null;
+  fragmentFrom?: number | null;
+  fragmentTo?: number | null;
 }>;
 
 export const activeStructuredFragmentBlockKey = new PluginKey<ActiveStructuredFragmentBlockState>(
@@ -70,13 +72,23 @@ export const activeStructuredFragmentBlockPlugin = new Plugin<ActiveStructuredFr
   key: activeStructuredFragmentBlockKey,
   state: {
     init: () => ({ blockIndex: null }),
-    apply: (transaction, value) => (
-      transaction.getMeta(activeStructuredFragmentBlockKey) || value
-    ),
+    apply: (transaction, value) => {
+      const requested = transaction.getMeta(activeStructuredFragmentBlockKey);
+      if (requested) return requested;
+      if (!transaction.docChanged) return value;
+      return {
+        ...value,
+        fragmentFrom: value.fragmentFrom == null
+          ? null : transaction.mapping.map(value.fragmentFrom, -1),
+        fragmentTo: value.fragmentTo == null
+          ? null : transaction.mapping.map(value.fragmentTo, 1),
+      };
+    },
   },
   props: {
     decorations: (state) => {
-      const blockIndex = activeStructuredFragmentBlockKey.getState(state)?.blockIndex;
+      const fragment = activeStructuredFragmentBlockKey.getState(state);
+      const blockIndex = fragment?.blockIndex;
       if (blockIndex === null || blockIndex === undefined) return DecorationSet.empty;
       let activePosition: number | null = null;
       state.doc.forEach((_node, offset, index) => {
@@ -84,11 +96,36 @@ export const activeStructuredFragmentBlockPlugin = new Plugin<ActiveStructuredFr
       });
       if (activePosition === null) return DecorationSet.empty;
       const node = state.doc.child(blockIndex);
-      return DecorationSet.create(state.doc, [Decoration.node(
+      const decorations = [Decoration.node(
         activePosition,
         activePosition + node.nodeSize,
         { class: 'document-active-fragment-block' }
-      )]);
+      )];
+      // A continuation begins a new visual line in the canonical compositor.
+      // Reproduce that boundary in the native input surface without changing
+      // the PM document, text offsets, clipboard payload or persisted layout.
+      const from = fragment?.fragmentFrom;
+      const to = fragment?.fragmentTo;
+      const blockFrom = activePosition + 1;
+      const blockTo = activePosition + node.nodeSize - 1;
+      if (node.isTextblock && from != null && from > blockFrom && from < blockTo) {
+        const lineBoundary = (position: number, side: number) => Decoration.widget(
+          position,
+          (view) => {
+            const boundary = view.dom.ownerDocument.createElement('span');
+            boundary.className = 'document-active-fragment-line-boundary';
+            boundary.contentEditable = 'false';
+            boundary.setAttribute('aria-hidden', 'true');
+            return boundary;
+          },
+          { side, key: 'fragment-line-boundary:' + position + ':' + side }
+        );
+        decorations.push(lineBoundary(from, -1));
+        if (to != null && to > from && to < blockTo) {
+          decorations.push(lineBoundary(to, 1));
+        }
+      }
+      return DecorationSet.create(state.doc, decorations);
     },
   },
 });
@@ -1033,7 +1070,10 @@ const cloneElementRange = (
       sourceBlockRange
     );
   }
-  if (from > 0) removeDocumentDropCapTargets(cloneElement);
+  if (from > 0) {
+    removeDocumentDropCapTargets(cloneElement);
+    cloneElement.setAttribute('data-document-continuation', 'true');
+  }
   return cloneElement;
 };
 
@@ -3143,26 +3183,47 @@ export const StructuredDocumentSpanLayout = ({
       );
       const currentFragmentBlockIndex = currentFragmentBlock?.index
         ?? activeFragment.blockIndex;
-      const currentBlock = activeStructuredFragmentBlockKey.getState(editor.state)?.blockIndex;
-      if (currentBlock !== currentFragmentBlockIndex) {
-        editor.view.dispatch(editor.state.tr.setMeta(
-          activeStructuredFragmentBlockKey,
-          { blockIndex: currentFragmentBlockIndex }
-        ).setMeta('addToHistory', false));
-      }
-
       const liveRange = resolveLiveStructuredFragmentRange(
         editor,
         activeFragment,
         model.textFragments,
         fragmentMappingRef.current?.mapping
       );
-      const targetClientRect = {
-        left: rootRect.left + fragmentRect.left * rootScaleX,
-        top: rootRect.top + fragmentRect.top * rootScaleY,
-        width: fragmentRect.width * rootScaleX,
-        height: fragmentRect.height * rootScaleY,
-      };
+      const continuation = Boolean(
+        liveRange && currentFragmentBlock
+        && liveRange.from > currentFragmentBlock.from
+      );
+      const fragmentFrom = continuation ? liveRange!.from : null;
+      const fragmentTo = continuation ? liveRange!.to : null;
+      const currentPresentation = activeStructuredFragmentBlockKey.getState(editor.state);
+      if (!editor.view.composing && (
+        currentPresentation?.blockIndex !== currentFragmentBlockIndex
+        || (currentPresentation.fragmentFrom ?? null) !== fragmentFrom
+        || (currentPresentation.fragmentTo ?? null) !== fragmentTo
+      )) {
+        editor.view.dispatch(editor.state.tr.setMeta(
+          activeStructuredFragmentBlockKey,
+          { blockIndex: currentFragmentBlockIndex, fragmentFrom, fragmentTo }
+        ).setMeta('addToHistory', false));
+      }
+      const canonicalFragment = Array.from(root.querySelectorAll<HTMLElement>(
+        '[data-document-fragment-id]'
+      )).find((fragment) => fragment.dataset.documentFragmentId === activeFragment.id);
+      const paintedFragmentRect = canonicalFragment?.getBoundingClientRect();
+      const targetClientRect = continuation && paintedFragmentRect
+        && paintedFragmentRect.width > 0 && paintedFragmentRect.height > 0
+        ? {
+            left: paintedFragmentRect.left,
+            top: paintedFragmentRect.top,
+            width: paintedFragmentRect.width,
+            height: Math.min(paintedFragmentRect.height, fragmentRect.height * rootScaleY),
+          }
+        : {
+            left: rootRect.left + fragmentRect.left * rootScaleX,
+            top: rootRect.top + fragmentRect.top * rootScaleY,
+            width: fragmentRect.width * rootScaleX,
+            height: fragmentRect.height * rootScaleY,
+          };
       // Viewport CSS coordinates are local to the editor root, while the
       // structured geometry is local to the layout root. Convert through
       // client space explicitly so page zoom and any body-root offset cannot
@@ -3206,11 +3267,6 @@ export const StructuredDocumentSpanLayout = ({
         width: targetClientRect.width,
         height: targetClientRect.height,
       };
-      const canonicalFragment = Array.from(root.querySelectorAll<HTMLElement>(
-        '[data-document-fragment-id]'
-      )).find((fragment) => (
-        fragment.dataset.documentFragmentId === activeFragment.id
-      ));
       root.dataset.activeEditFragmentId = activeFragment.id;
       root.dataset.activeEditColumn = String(activeFragment.columnIndex);
       root.dataset.activeEditRegionId = activeFragment.segmentId;

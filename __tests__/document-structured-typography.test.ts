@@ -1,5 +1,6 @@
 import React, { type CSSProperties } from 'react';
-import type { Editor, JSONContent } from '@tiptap/core';
+import { Editor as TiptapEditor, type Editor, type JSONContent } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
 import {
   cleanup,
   render,
@@ -14,6 +15,8 @@ import {
 } from 'vitest';
 import { FlowEditor } from '../src/document/components/FlowEditor';
 import {
+  activeStructuredFragmentBlockExtension,
+  activeStructuredFragmentBlockKey,
   buildMultiDocumentSpanLayoutModel,
   getStructuredDocumentTypographyVariables,
   markFirstEligibleDocumentDropCapParagraph,
@@ -216,6 +219,35 @@ describe('structured document typography', () => {
     ).toHaveLength(1);
     expect(renderedHtml).toContain('data-document-style-id="subsection-heading"');
     expect(renderedHtml).toContain('data-document-style-id="body"');
+  });
+
+  it('creates transient native continuation boundaries without changing authored content', () => {
+    const editor = new TiptapEditor({
+      element: document.createElement('div'),
+      extensions: [StarterKit, activeStructuredFragmentBlockExtension],
+      content: '<p>First fragment followed by the second fragment and a third.</p>',
+    });
+    try {
+      const before = editor.getJSON();
+      const text = editor.state.doc.firstChild!.textContent;
+      const from = text.indexOf('the second') + 1;
+      const to = text.indexOf(' and a third') + 1;
+      editor.view.dispatch(editor.state.tr.setMeta(activeStructuredFragmentBlockKey, {
+        blockIndex: 0, fragmentFrom: from, fragmentTo: to,
+      }).setMeta('addToHistory', false));
+      expect(editor.view.dom.querySelectorAll('.document-active-fragment-line-boundary')).toHaveLength(2);
+      expect(editor.getJSON()).toEqual(before);
+      expect(editor.getHTML()).not.toContain('document-active-fragment-line-boundary');
+      editor.view.dispatch(editor.state.tr.insertText('new ', from + 1));
+      expect(activeStructuredFragmentBlockKey.getState(editor.state)?.fragmentTo).toBe(to + 4);
+      editor.view.dispatch(editor.state.tr.setMeta(activeStructuredFragmentBlockKey, {
+        blockIndex: null,
+      }).setMeta('addToHistory', false));
+      expect(editor.view.dom.querySelectorAll('.document-active-fragment-line-boundary')).toHaveLength(0);
+      expect(editor.state.doc.firstChild?.textContent).toContain('tnew he second');
+    } finally {
+      editor.destroy();
+    }
   });
 
   it('retains structured drop-cap targets for export pseudo-style capture', () => {
