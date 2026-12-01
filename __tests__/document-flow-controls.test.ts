@@ -68,13 +68,9 @@ describe('document paragraph flow controls', () => {
     const editor = new Editor({
       element: document.createElement('div'),
       extensions,
-      content: '<p>First paragraph</p><p data-document-region-break-before="true">Independent break</p>',
+      content: '<p data-document-column-break-before="true" data-document-keep-lines-together="true">First paragraph</p><p data-document-region-break-before="true">Independent break</p>',
     });
     editors.push(editor);
-    editor.commands.setTextSelection(5);
-    editor.commands.setDocumentColumnBreak(true);
-    editor.commands.setDocumentKeepLinesTogether(true);
-    // Separate the authored formatting from the following text split.
     editor.commands.setTextSelection(6);
     expect(editor.commands.splitBlock()).toBe(true);
     const paragraphs = editor.getJSON().content!;
