@@ -237,9 +237,8 @@ test.describe('structured live typing performance', () => {
     expect(afterLatency.counters.lifecycleSubscriberInvocations
       - beforeLatency.counters.lifecycleSubscriberInvocations).toBeLessThanOrEqual(2);
 
-    // Canonical composition is deliberately reconciled when the live text
-    // owner is left. An idle timer would be unsafe in WebKit: a long layout
-    // turn can make it fire between two physical keystrokes.
+    // Leaving the live text owner remains an immediate reconciliation boundary.
+    // The short pause above is intentionally below the idle-reflow threshold.
     await leaveStructuredTextEditing(page);
     await expect.poll(async () => (await readTypingDiagnostics(page)).modelBuildCount)
       .toBeGreaterThan(after.modelBuildCount);
@@ -304,4 +303,41 @@ test.describe('structured live typing performance', () => {
         .getAttribute('data-autosave-invocations')
     ), { timeout: 6_000 }).toBe(baselineAutosaves + 1);
   });
+  test('recomposes wrapped text during an editing pause without leaving the editor', async ({ page }) => {
+    test.slow();
+    await openStructuredReconstruction(page);
+    await addPhoto(page, 'idle-reflow-photo.png');
+    await configureSelectedPhoto(page, 'span-2');
+    await page.getByTestId('document-image-caption').fill('Reflow reference photo');
+    await enterStructuredTextEditing(page);
+
+    const layout = page.locator('[data-document-span-layout]');
+    const body = page.locator('.document-flow-prosemirror');
+    await body.press('ControlOrMeta+Home');
+    const before = await readTypingDiagnostics(page);
+    const frame = page.locator('.document-span-layout__image-slot .document-image__frame').first();
+    const photoBefore = await frame.boundingBox();
+    expect(photoBefore).not.toBeNull();
+
+    await body.type('ReflowProbe ', { delay: 20 });
+    await expect(body).toContainText('ReflowProbe');
+    const caret = await layout.getAttribute('data-document-selection-from');
+    await expect.poll(async () => (await readTypingDiagnostics(page)).modelBuildCount, {
+      timeout: 10_000,
+    }).toBeGreaterThan(before.modelBuildCount);
+    await expect.poll(async () => (
+      await layout.locator('[data-document-fragment-id]').allTextContents()
+    ).join(''), { timeout: 10_000 }).toContain('ReflowProbe');
+    await expect(layout).toHaveAttribute('data-text-editing', 'true');
+    await expect(layout).toHaveAttribute('data-document-selection-from', caret!);
+    await expect(body).toBeFocused();
+    const photoAfter = await frame.boundingBox();
+    expect(photoAfter).not.toBeNull();
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(photoAfter![key] - photoBefore![key])).toBeLessThan(2);
+    }
+    await page.keyboard.type('Continued');
+    await expect(body).toContainText('ReflowProbe Continued');
+  });
+
 });
