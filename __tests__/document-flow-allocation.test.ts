@@ -45,6 +45,29 @@ describe('structured paragraph allocation controls', () => {
     expect(allocation.breakBefore).toBe(true);
   });
 
+  it('distinguishes an image-separated region break from a column break', () => {
+    const first = element({}, 10);
+    const next = element({ 'data-document-region-break-before': 'true' }, 10);
+    const allocation = allocateElementsToHeight([first, next], 200, 100, measure);
+    expect(allocation.allocated).toEqual([first]);
+    expect(allocation.remaining).toEqual([next]);
+    expect(allocation.breakKind).toBe('region');
+  });
+
+  it('allows the beginning of a long paragraph to accompany its heading', () => {
+    const heading = element({ 'data-document-style-id': 'subsection-heading' }, 10);
+    const body = document.createElement('p');
+    body.textContent = 'one two three four five six seven eight nine ten';
+    const textMeasure = (elements: Element[]) => elements.reduce((total, current) =>
+      total + Number(current.getAttribute('data-test-height') || (current.textContent || '').length), 0);
+    const allocation = allocateElementsToHeight([heading, body], 200, 28, textMeasure);
+    expect(allocation.allocated[0]).toBe(heading);
+    expect(allocation.allocated[1].textContent).toBeTruthy();
+    expect(allocation.remaining[0].textContent).toBeTruthy();
+    expect(allocation.allocated[1].textContent! + allocation.remaining[0].textContent!)
+      .toBe(body.textContent);
+  });
+
   it('keeps headings and marked blocks with the next paragraph', () => {
     const heading = element({
       'data-document-style-id': 'subsection-heading',
@@ -223,4 +246,44 @@ describe('structured paragraph allocation controls', () => {
     expect(secondColumnHtml).toContain('Forced second column copy.');
     expect(secondColumnHtml).toContain('Following second column copy.');
   });
+  it('moves text below a photo within the same column without blank paragraphs', async () => {
+    let editor: Editor | null = null;
+    const content: JSONContent = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Opening above photo.' }] },
+        {
+          type: 'paragraph',
+          attrs: { documentRegionBreakBefore: true },
+          content: [{ type: 'text', text: 'Resume below photo.' }],
+        },
+        {
+          type: 'documentFlowImage',
+          attrs: {
+            id: 'region-photo', assetId: 'region-photo-asset',
+            widthPx: 228, heightPx: 80, naturalWidth: 228, naturalHeight: 80,
+            wrap: 'span-columns', spanCount: 1, spanStartColumn: 1,
+            verticalAnchor: 'page-position', horizontalPlacement: 'left',
+            xOffsetPx: 0, yPx: 100,
+          },
+        },
+      ],
+    };
+    render(React.createElement(FlowEditor, {
+      content, columnCount: 2, columnGapPx: 24, dropCap: false,
+      maxSpanImageWidthPx: 480,
+      resolveAssetSource: () => 'data:image/png;base64,AA==',
+      onEditorReady: (readyEditor) => { editor = readyEditor; },
+    }));
+    await waitFor(() => expect(editor).not.toBeNull());
+    const model = buildMultiDocumentSpanLayoutModel(editor!, 2, 24, 480, 360)!;
+    const above = model.textBands.find((band) => band.html.includes('Opening above photo.'));
+    const below = model.textBands.find((band) => band.html.includes('Resume below photo.'));
+    expect(above?.column).toBe(1);
+    expect(below?.column).toBe(1);
+    expect(below!.topPx).toBeGreaterThanOrEqual(
+      model.images[0].imageTopPx + model.images[0].imageRegionHeightPx
+    );
+  });
+
 });

@@ -42,6 +42,28 @@ describe('document paragraph flow controls', () => {
     });
   });
 
+  it('makes region and column breaks mutually exclusive and does not inherit a break on Enter', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions,
+      content: '<p>First paragraph</p>',
+    });
+    editors.push(editor);
+    editor.commands.setTextSelection(5);
+    expect(editor.commands.setDocumentColumnBreak(true)).toBe(true);
+    expect(editor.commands.setDocumentRegionBreak(true)).toBe(true);
+    expect(editor.getJSON().content?.[0]?.attrs).toMatchObject({
+      documentColumnBreakBefore: false,
+      documentRegionBreakBefore: true,
+    });
+    expect(editor.commands.splitBlock()).toBe(true);
+    expect(editor.getJSON().content?.map((node) => node.attrs?.documentRegionBreakBefore))
+      .toEqual([true, false]);
+    const html = generateHTML(editor.getJSON(), extensions);
+    expect(html).toContain('data-document-region-break-before="true"');
+    expect(generateJSON(html, extensions).content?.[0]?.attrs?.documentRegionBreakBefore).toBe(true);
+  });
+
   it('round-trips flow controls as editor-visible data attributes', () => {
     const content: JSONContent = {
       type: 'doc',

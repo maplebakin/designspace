@@ -505,11 +505,6 @@ export const getStructuredTextEditTarget = (
     )) return false;
     const liveRange = liveRanges.get(fragment.id);
     if (!liveRange) return false;
-    if (
-      selection.empty
-      && preferredFragment
-      && fragment.id === preferredFragment.id
-    ) return true;
     if (selection.empty) {
       return selectionFrom >= liveRange.from && selectionFrom <= liveRange.to;
     }
@@ -1161,6 +1156,7 @@ export const allocateElementsToHeight = (
   allocated: Element[];
   remaining: Element[];
   breakBefore: boolean;
+  breakKind?: 'column' | 'region';
 } => {
   if (maximumHeightPx <= 0) {
     return { allocated: [], remaining: elements, breakBefore: false };
@@ -1173,22 +1169,35 @@ export const allocateElementsToHeight = (
     const startsNewColumn = element.getAttribute(
       'data-document-column-break-before'
     ) === 'true';
+    const startsNewRegion = element.getAttribute('data-document-region-break-before') === 'true';
     const keepWithNext = isSubsectionHeading
       || element.getAttribute('data-document-keep-with-next') === 'true';
     const keepLinesTogether = element.getAttribute(
       'data-document-keep-lines-together'
     ) === 'true';
-    if (startsNewColumn) {
+    if (startsNewColumn || startsNewRegion) {
       return {
         allocated,
         remaining: elements.slice(index),
         breakBefore: true,
+        breakKind: startsNewColumn ? 'column' : 'region',
       };
     }
-    const headingWouldBeOrphaned = keepWithNext
-      && index < elements.length - 1
-      && measure([...allocated, element, elements[index + 1]], widthPx)
-        > Math.max(1, maximumHeightPx);
+    const next = elements[index + 1];
+    const nextHasExplicitBreak = next && (
+      next.getAttribute('data-document-column-break-before') === 'true'
+      || next.getAttribute('data-document-region-break-before') === 'true'
+    );
+    // Keep the heading with the beginning of a long following paragraph,
+    // not necessarily the entire paragraph. An explicit break takes priority.
+    const headingWouldBeOrphaned = keepWithNext && next && !nextHasExplicitBreak
+      && measure([...allocated, element, next], widthPx) > maximumHeightPx
+      && (
+        next.getAttribute('data-document-keep-lines-together') === 'true'
+        || next.getAttribute('data-document-keep-with-next') === 'true'
+        || next.getAttribute('data-document-style-id') === 'subsection-heading'
+        || !splitElementToFit(next, [...allocated, element], widthPx, maximumHeightPx, measure)
+      );
     if (headingWouldBeOrphaned && allocated.length === 0) {
       return {
         allocated,
@@ -1245,18 +1254,20 @@ export const allocateElementsToHeight = (
   return { allocated, remaining: [], breakBefore: false };
 };
 
-const consumeLeadingDocumentColumnBreak = (
+const consumeLeadingDocumentBreak = (
   elements: Element[]
 ): Element[] => {
   const first = elements[0];
   if (
     !first
-    || first.getAttribute('data-document-column-break-before') !== 'true'
+    || (first.getAttribute('data-document-column-break-before') !== 'true'
+      && first.getAttribute('data-document-region-break-before') !== 'true')
   ) {
     return elements;
   }
   const consumed = first.cloneNode(true) as Element;
   consumed.removeAttribute('data-document-column-break-before');
+  consumed.removeAttribute('data-document-region-break-before');
   return [consumed, ...elements.slice(1)];
 };
 
@@ -1961,7 +1972,7 @@ export const buildMultiDocumentSpanLayoutModel = (
     let remaining = [...textElements];
     const fragmentIndexes = new Map<number, number>();
     let skipColumn: number | null = null;
-    let consumeBreakBeforeNextColumn = false;
+    let consumeBreakBeforeNextBand = false;
     const textBands = candidateBands.map((band) => {
       if (skipColumn === band.column) {
         return {
@@ -1974,9 +1985,9 @@ export const buildMultiDocumentSpanLayoutModel = (
           lineTo: null,
         };
       }
-      if (consumeBreakBeforeNextColumn) {
-        remaining = consumeLeadingDocumentColumnBreak(remaining);
-        consumeBreakBeforeNextColumn = false;
+      if (consumeBreakBeforeNextBand) {
+        remaining = consumeLeadingDocumentBreak(remaining);
+        consumeBreakBeforeNextBand = false;
       }
       const allocation = allocateElementsToHeight(
         remaining,
@@ -1986,8 +1997,8 @@ export const buildMultiDocumentSpanLayoutModel = (
       );
       remaining = allocation.remaining;
       if (allocation.breakBefore) {
-        skipColumn = band.column;
-        consumeBreakBeforeNextColumn = true;
+        if (allocation.breakKind === 'column') skipColumn = band.column;
+        consumeBreakBeforeNextBand = true;
       }
       const documentRange = getElementsDocumentTextRange(
         allocation.allocated

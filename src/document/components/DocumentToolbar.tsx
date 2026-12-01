@@ -97,6 +97,7 @@ export type DocumentTextFormatState = {
   fontSizePt: number | 'mixed';
   blockStyleId: DocumentBlockStyleId | 'mixed';
   columnBreakBefore?: boolean;
+  regionBreakBefore?: boolean;
   keepWithNext?: boolean;
   keepLinesTogether?: boolean;
 };
@@ -459,6 +460,13 @@ export const DocumentToolbar: React.FC<DocumentToolbarProps> = (props) => {
               onClick={() => props.onFlowControl?.('column-break')}
             >
               <span aria-hidden="true">↪</span>
+            </FormatButton>
+            <FormatButton
+              label="Start in next text area"
+              active={props.textFormatState.regionBreakBefore}
+              onClick={() => props.onFlowControl?.('region-break')}
+            >
+              <span aria-hidden="true">↓</span>
             </FormatButton>
             <FormatButton
               label="Keep with next"
