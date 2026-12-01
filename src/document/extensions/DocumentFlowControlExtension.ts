@@ -1,4 +1,6 @@
 import { Extension, type Command } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 
 export type DocumentFlowControl =
   | 'column-break'
@@ -94,6 +96,55 @@ export const DocumentFlowControlExtension = Extension.create({
         },
       },
     }];
+  },
+
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      appendTransaction(transactions, _oldState, newState) {
+        const correction = newState.tr;
+        transactions.forEach((transaction, transactionIndex) => {
+          transaction.steps.forEach((step, stepIndex) => {
+            // A depth-one paragraph split inserts two empty paragraph
+            // boundaries. Do not treat a paste or an arbitrary replacement
+            // containing independently authored paragraphs as Enter.
+            if (
+              !(step instanceof ReplaceStep)
+              || step.from !== step.to
+              || step.slice.openStart !== 1
+              || step.slice.openEnd !== 1
+              || step.slice.size !== 2
+              || step.slice.content.firstChild?.type.name !== 'paragraph'
+              || step.slice.content.lastChild?.type.name !== 'paragraph'
+            ) return;
+            const original = transaction.docs[stepIndex].resolve(step.from).parent;
+            if (original.type.name !== 'paragraph'
+              || (!original.attrs.documentColumnBreakBefore
+                && !original.attrs.documentRegionBreakBefore)) return;
+
+            // Resolve the new paragraph in the final document, including
+            // any additional steps in the same transaction or batch.
+            let position = transaction.mapping.slice(stepIndex).map(step.from, 1);
+            for (let index = transactionIndex + 1; index < transactions.length; index += 1) {
+              position = transactions[index].mapping.map(position, 1);
+            }
+            if (position < 0 || position > correction.doc.content.size) return;
+            const resolved = correction.doc.resolve(position);
+            if (resolved.parent.type.name !== 'paragraph' || resolved.depth === 0) return;
+            const paragraph = resolved.parent;
+            if (!paragraph.attrs.documentColumnBreakBefore
+              && !paragraph.attrs.documentRegionBreakBefore) return;
+            correction.setNodeMarkup(resolved.before(), undefined, {
+              ...paragraph.attrs,
+              documentColumnBreakBefore: false,
+              documentRegionBreakBefore: false,
+            });
+          });
+        });
+        // ProseMirror groups an appended correction with its initiating
+        // edit in history. The original paragraph and other styles survive.
+        return correction.docChanged ? correction : null;
+      },
+    })];
   },
 
   addCommands() {

@@ -64,6 +64,32 @@ describe('document paragraph flow controls', () => {
     expect(generateJSON(html, extensions).content?.[0]?.attrs?.documentRegionBreakBefore).toBe(true);
   });
 
+  it('clears only the new paragraph break and keeps the split undoable', () => {
+    const editor = new Editor({
+      element: document.createElement('div'),
+      extensions,
+      content: '<p>First paragraph</p><p data-document-region-break-before="true">Independent break</p>',
+    });
+    editors.push(editor);
+    editor.commands.setTextSelection(5);
+    editor.commands.setDocumentColumnBreak(true);
+    editor.commands.setDocumentKeepLinesTogether(true);
+    // Separate the authored formatting from the following text split.
+    editor.commands.setTextSelection(6);
+    expect(editor.commands.splitBlock()).toBe(true);
+    const paragraphs = editor.getJSON().content!;
+    expect(paragraphs.map((node) => node.attrs?.documentColumnBreakBefore))
+      .toEqual([true, false, false]);
+    expect(paragraphs[1].attrs?.documentKeepLinesTogether).toBe(true);
+    expect(paragraphs[2].attrs?.documentRegionBreakBefore).toBe(true);
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getJSON().content).toHaveLength(2);
+    expect(editor.commands.redo()).toBe(true);
+    expect(editor.getJSON().content?.map((node) => node.attrs?.documentColumnBreakBefore))
+      .toEqual([true, false, false]);
+    expect(editor.getJSON().content?.[2].attrs?.documentRegionBreakBefore).toBe(true);
+  });
+
   it('round-trips flow controls as editor-visible data attributes', () => {
     const content: JSONContent = {
       type: 'doc',
