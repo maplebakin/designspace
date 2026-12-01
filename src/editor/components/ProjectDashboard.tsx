@@ -10,6 +10,8 @@ import {
   inspectLibraryProject,
 } from '../project/projectOpenService';
 import { useDocumentStore } from '../../document/state/documentStore';
+import { createHistoricalTranslationProject } from '../../document/templates/historicalTranslationProject';
+import { createProjectSessionDescriptor } from '../session/projectSession';
 import { getStartupStorageStatus } from '../persistence/startupStorageRecovery';
 import { RecoveryWorkspace } from '../recovery/RecoveryWorkspace';
 import { useProjectSessionStore } from '../state/projectSessionStore';
@@ -187,6 +189,17 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onProjectOpe
     useDocumentStore.getState().createBlankProject();
     await onProjectOpen?.('document');
     await onOpenComplete?.();
+  };
+
+  const openHistoricalTranslationInEditor = async () => {
+    if (!(await guardProjectReplacement())) return;
+    try {
+      const project = useDocumentStore.getState().hydrateProject(createHistoricalTranslationProject(), null);
+      await onProjectOpen?.('document', createProjectSessionDescriptor(project, { source: 'new' }));
+      await onOpenComplete?.();
+    } catch (error) {
+      setToastMessage(error instanceof Error ? error.message : 'Failed to create historical article.');
+    }
   };
 
   const openLibraryProject = async (projectId: string) => {
@@ -374,6 +387,22 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onProjectOpe
               <span className="project-dashboard-card-title block text-xl font-semibold tracking-normal text-[color:var(--ui-text)]">Create Document Project</span>
               <span className="project-dashboard-card-description mt-2 block max-w-2xl text-sm font-medium leading-6 text-[color:var(--ui-panel-text)]">
                 Reconstruct a fixed-size article page with flowing columns, wrapped photographs, and a removable scan reference.
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { void openHistoricalTranslationInEditor(); }}
+            data-testid="dashboard-new-historical-translation"
+            className="project-dashboard-action-card group flex min-h-[132px] flex-col justify-start gap-4 rounded-[1.5rem] border border-[color:var(--ui-border)] bg-[color:var(--ui-panel)] p-6 text-left text-[color:var(--ui-text)] shadow-[var(--ui-shadow-soft)] outline-none transition-colors duration-200 hover:border-[color:var(--brand-primary)]/45 hover:bg-[color:var(--ui-surface-strong)] focus-visible:ring-2 focus-visible:ring-[color:var(--brand-primary)]/35 md:col-span-2 md:flex-row md:items-center"
+          >
+            <span className="project-dashboard-card-icon flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[color:var(--ui-border)] bg-[color:var(--ui-surface-soft)] text-[color:var(--brand-primary)]">
+              <FileText className="h-5 w-5 stroke-[1.5]" aria-hidden="true" />
+            </span>
+            <span>
+              <span className="project-dashboard-card-title block text-xl font-semibold tracking-normal text-[color:var(--ui-text)]">Historical Article Translation</span>
+              <span className="project-dashboard-card-description mt-2 block max-w-2xl text-sm font-medium leading-6 text-[color:var(--ui-panel-text)]">
+                Start with pages 49–52, three columns, editable captions and two source photos. Add the original scans and your translation.
               </span>
             </span>
           </button>
