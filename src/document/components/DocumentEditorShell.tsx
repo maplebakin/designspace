@@ -482,6 +482,7 @@ const DEFAULT_TEXT_FORMAT_STATE: DocumentTextFormatState = {
   fontSizePt: documentPixelsToPoints(14),
   blockStyleId: 'body',
   columnBreakBefore: false,
+  regionBreakBefore: false,
   keepWithNext: false,
   keepLinesTogether: false,
 };
@@ -497,6 +498,7 @@ const textFormatStatesAreEqual = (
   && left.fontSizePt === right.fontSizePt
   && left.blockStyleId === right.blockStyleId
   && left.columnBreakBefore === right.columnBreakBefore
+  && left.regionBreakBefore === right.regionBreakBefore
   && left.keepWithNext === right.keepWithNext
   && left.keepLinesTogether === right.keepLinesTogether
 );
@@ -565,6 +567,7 @@ const readTextFormatState = (
     ),
     blockStyleId,
     columnBreakBefore: paragraphAttributes.documentColumnBreakBefore === true,
+    regionBreakBefore: paragraphAttributes.documentRegionBreakBefore === true,
     keepWithNext: paragraphAttributes.documentKeepWithNext === true,
     keepLinesTogether: paragraphAttributes.documentKeepLinesTogether === true,
   };
@@ -1958,6 +1961,7 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
     if (!editor || editor.isDestroyed) return;
     const chain = editor.chain().focus();
     if (control === 'column-break') chain.toggleDocumentColumnBreak().run();
+    if (control === 'region-break') chain.toggleDocumentRegionBreak().run();
     if (control === 'keep-with-next') chain.toggleDocumentKeepWithNext().run();
     if (control === 'keep-lines-together') {
       chain.toggleDocumentKeepLinesTogether().run();

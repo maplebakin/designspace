@@ -138,7 +138,14 @@ const documentImageIdentitySignature = (doc: ProseMirrorNode) => {
 
 const documentBlockStructureSignature = (doc: ProseMirrorNode) => {
   const blockTypes: string[] = [];
-  doc.forEach((node) => blockTypes.push(node.type.name));
+  doc.forEach((node) => blockTypes.push([
+    node.type.name,
+    node.attrs.documentColumnBreakBefore === true ? 'column-break' : '',
+    node.attrs.documentRegionBreakBefore === true ? 'region-break' : '',
+    node.attrs.documentKeepWithNext === true ? 'keep-next' : '',
+    node.attrs.documentKeepLinesTogether === true ? 'keep-lines' : '',
+    node.attrs.documentStyleId || '',
+  ].join(':')));
   return blockTypes.join('|');
 };
 
@@ -502,6 +509,7 @@ export interface FlowEditorProps {
 
 const FLOW_CONTROL_DEFAULT_KEYS = [
   'documentColumnBreakBefore',
+  'documentRegionBreakBefore',
   'documentKeepWithNext',
   'documentKeepLinesTogether',
 ] as const;
@@ -852,6 +860,18 @@ export const FlowEditor = ({
           }, 0);
   }, [measureOverflow]);
 
+  // Once the canonical page has recomposed, report its overflow even if the
+  // user is still editing. The expensive per-keystroke path remains deferred.
+  useEffect(() => {
+    if (!layoutRevision || !hasStructuredSpanRef.current || !editingStructuredTextRef.current) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (structuredLayoutDirtyRef.current) return;
+      overflowMeasurePendingRef.current = false;
+      measureOverflow();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [layoutRevision, measureOverflow]);
+
   useEffect(() => {
     if (editingStructuredText || !overflowMeasurePendingRef.current) return;
     scheduleOverflowMeasure();
@@ -1084,11 +1104,14 @@ export const FlowEditor = ({
               && (
                 structuredImageStructureChanged
                 || blockStructureChanged
+                || transaction.getMeta('paste') === true
+                || transaction.getMeta('uiEvent') === 'paste'
                 || !editingStructuredTextRef.current
               )
             ) {
               structuredLayoutDirtyRef.current = nextHasStructuredSpan;
               if (nextHasStructuredSpan) {
+                setActiveTextFragmentId(null);
                 reconcileStructuredLayoutRef.current();
               }
             } else if (transaction.docChanged) {

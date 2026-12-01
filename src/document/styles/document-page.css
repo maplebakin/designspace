@@ -1845,6 +1845,11 @@
   break-before: column;
 }
 
+.document-flow-prosemirror [data-document-region-break-before="true"] {
+  /* Without a structured photo the next available text area is a column. */
+  break-before: column;
+}
+
 .document-flow-prosemirror [data-document-keep-with-next="true"],
 .document-spanning-layout [data-document-keep-with-next="true"] {
   break-after: avoid;
