@@ -397,6 +397,9 @@ const readLocalEditingPresentation = async (page: Page) => page.locator(
   const canonicalFragments = Array.from(layout.querySelectorAll<HTMLElement>(
     '[data-document-fragment-id]'
   ));
+  const focusedCanonical = canonicalFragments.find(
+    (fragment) => fragment.dataset.documentFragmentId === layout.getAttribute('data-active-edit-fragment-id')
+  );
   return {
     columnCount: layout.getAttribute('data-column-count'),
     columns: Array.from(layout.querySelectorAll<HTMLElement>(
@@ -411,9 +414,9 @@ const readLocalEditingPresentation = async (page: Page) => page.locator(
       !fragment.matches('[data-document-active-edit-fragment="true"]')
       && getComputedStyle(fragment).visibility === 'visible'
     )).length,
-    activeCanonicalRect: activeCanonical.length > 0
-      ? rect(activeCanonical[activeCanonical.length - 1])
-      : null,
+    activeCanonicalRect: focusedCanonical ? rect(focusedCanonical) : null,
+    activeCanonicalOpacity: focusedCanonical ? getComputedStyle(focusedCanonical).opacity : null,
+    sourceTextFill: source ? getComputedStyle(source).webkitTextFillColor : null,
     viewportDiagnostics: (() => {
       const raw = layout.getAttribute('data-active-edit-viewport-diagnostics');
       if (!raw) return null;
@@ -480,7 +483,9 @@ test.describe('structured text hit testing', () => {
     const editing = await readLocalEditingPresentation(page);
     expect(editing.sourceColumnCount).toBe('1');
     expect(editing.activeIndexes.length).toBeGreaterThan(0);
-    expect(editing.activeCanonicalCount).toBeGreaterThan(0);
+    expect(editing.activeCanonicalCount).toBe(0);
+    expect(editing.activeCanonicalOpacity).toBe('1');
+    expect(editing.sourceTextFill).toBe('rgba(0, 0, 0, 0)');
     expect(editing.visibleNonActiveCanonicalCount).toBeGreaterThan(0);
     expect(editing.sourceVisibleChildren).toHaveLength(editing.activeIndexes.length);
     expect(editing.sourceHiddenChildren.length).toBeGreaterThan(0);
@@ -758,11 +763,11 @@ test.describe('structured text hit testing', () => {
     });
     expect(Number(await layout.getAttribute('data-document-selection-from')))
       .toBe(before.selection + prefix.length);
-    expect(await layout.getAttribute('data-active-edit-masked-fragment-id'))
+    expect(await layout.getAttribute('data-active-edit-fragment-id'))
       .toBe(before.id);
   });
 
-  test('does not mask frozen fragments that have no live replacement surface', async ({ page }) => {
+  test('keeps composed fragments visible while selecting across columns', async ({ page }) => {
     test.slow();
     await loadHistoricalFixture(page);
     const layout = page.locator('[data-document-span-layout]');
@@ -794,8 +799,7 @@ test.describe('structured text hit testing', () => {
     }));
     expect(presentation.selectionText.length).toBeGreaterThan(100);
     expect(presentation.activeIds.length).toBeGreaterThan(1);
-    expect(presentation.maskedIds).toHaveLength(1);
-    expect(presentation.maskedIds[0]).toBe(presentation.activeIds[0]);
+    expect(presentation.maskedIds).toHaveLength(0);
     expect(presentation.visibleCanonical).toBeGreaterThan(1);
   });
 
