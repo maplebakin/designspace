@@ -1039,6 +1039,24 @@ export const FlowEditor = ({
         );
         blockStructureDocumentRef.current = createdDocument;
       },
+      onTransaction: ({ editor: updatedEditor, transaction }) => {
+        if (!transaction.docChanged || transaction.getMeta('preventUpdate') !== true) return;
+        // Hydration and document history can replace the whole ProseMirror
+        // story without onUpdate. The old fragments no longer own its ranges.
+        const hadStructuredSpan = hasStructuredSpanRef.current;
+        const doc = updatedEditor.state.doc;
+        const hasStructuredSpan = documentHasStructuredSpan(updatedEditor);
+        structuredSpanByDocumentRef.current.set(doc, hasStructuredSpan);
+        hasStructuredSpanRef.current = hasStructuredSpan;
+        imageIdentitySignatureRef.current = documentImageIdentitySignature(doc);
+        blockStructureSignatureRef.current = documentBlockStructureSignature(doc);
+        blockStructureDocumentRef.current = doc;
+        if (hadStructuredSpan || hasStructuredSpan) {
+          setActiveTextFragmentId(null);
+          structuredLayoutDirtyRef.current = true;
+          reconcileStructuredLayoutRef.current();
+        }
+      },
       onUpdate: ({ editor: updatedEditor, transaction }) => {
         const transactionStartedAt = typeof performance === 'undefined'
           ? Date.now()

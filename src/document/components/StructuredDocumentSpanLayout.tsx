@@ -877,6 +877,11 @@ const annotateSourceElementRanges = (
       ? position + 1
       : position + node.nodeSize - 1;
     const range = { from: contentFrom, to: Math.max(contentFrom, contentTo) };
+    if (node.isTextblock && node.content.size === 0 && !element.hasChildNodes()) {
+      // The serializer omits ProseMirror's view-only trailing break. Give
+      // the composed blank line a hit box without changing the authored story.
+      element.appendChild(element.ownerDocument.createElement('br'));
+    }
     setDocumentTextRange(element, range);
     setDocumentAttributeRange(
       element,
@@ -2358,7 +2363,25 @@ const resolveStructuredBandPositionAtPoint = (
       DOCUMENT_FRAGMENT_TO_ATTRIBUTE
     );
     const sourceRange = fragmentRange || readDocumentTextRange(band);
-    if (!sourceRange || !band.textContent?.length) return;
+    if (!sourceRange) return;
+    if (!band.textContent?.length) {
+      // There are no character boxes yet, but an empty authored paragraph
+      // still owns its line and must be able to receive the native caret.
+      if (!fragmentRange || sourceRange.from !== sourceRange.to) return;
+      const rect = band.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dx = Math.max(rect.left - clientX, clientX - rect.right, 0);
+      const dy = Math.max(rect.top - clientY, clientY - rect.bottom, 0);
+      const distance = dx * dx + dy * dy;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestHit = {
+          position: clampStructuredDocumentPosition(editor, sourceRange.from),
+          fragmentId: band.getAttribute(DOCUMENT_FRAGMENT_ID_ATTRIBUTE),
+        };
+      }
+      return;
+    }
     const walker = band.ownerDocument.createTreeWalker(band, 4);
     let current = walker.nextNode();
     while (current) {
@@ -2706,10 +2729,8 @@ export const StructuredDocumentSpanLayout = ({
     ]
   );
 
-  // The canonical structured model is frozen while the native PM surface is
-  // being edited. Keep a model-scoped mapping of every doc-changing
-  // transaction so fragment ownership follows authored positions without
-  // rebuilding the expensive page compositor on each keystroke.
+  // Between canonical builds, map doc-changing transactions so fragment
+  // ownership follows authored positions without rebuilding on every key.
   const fragmentMappingRef = useRef<StructuredFragmentMappingState | null>(null);
   if (fragmentMappingRef.current?.model !== model) {
     fragmentMappingRef.current = {
@@ -3017,8 +3038,10 @@ export const StructuredDocumentSpanLayout = ({
 
   useEffect(() => {
     if (dragRef.current || resizeRef.current || flowResizeRef.current) return;
-    setPreviewOverrides({});
-    setFlowImageResizePreview({});
+    // A text reflow has no image preview to clear. Replacing an already-empty
+    // override map invalidates the compositor memo and rebuilds the same page.
+    setPreviewOverrides((current) => Object.keys(current).length ? {} : current);
+    setFlowImageResizePreview((current) => Object.keys(current).length ? {} : current);
   }, [revision]);
 
   useLayoutEffect(() => {

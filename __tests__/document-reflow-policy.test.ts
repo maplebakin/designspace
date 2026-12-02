@@ -3,8 +3,9 @@ import { getStructuredReflowPolicy } from '../src/document/services/documentRefl
 
 describe('structured document reflow budget', () => {
   it('coalesces cheap compositions on a bounded live cadence', () => {
-    expect(getStructuredReflowPolicy(8)).toEqual({ liveDelayMs: 180, idleDelayMs: 1200 });
+    expect(getStructuredReflowPolicy(8)).toEqual({ liveDelayMs: 360, idleDelayMs: 1200 });
     expect(getStructuredReflowPolicy(30).liveDelayMs).toBe(360);
+    expect(getStructuredReflowPolicy(31).liveDelayMs).toBe(372);
     expect(getStructuredReflowPolicy(40).liveDelayMs).toBe(480);
   });
 
