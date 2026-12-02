@@ -79,6 +79,8 @@ import {
   startDocumentTypingLatencyCapture,
 } from '../services/documentTypingLatencyDiagnostics';
 
+import { getStructuredReflowPolicy } from '../services/documentReflowPolicy';
+
 const EMPTY_DOCUMENT: JSONContent = {
   type: 'doc',
   content: [{ type: 'paragraph' }],
@@ -657,6 +659,7 @@ export const FlowEditor = ({
   const overflowMeasurePendingRef = useRef(false);
   const structuredLayoutDirtyRef = useRef(false);
   const structuredReflowTimerRef = useRef<number | null>(null);
+  const structuredReflowTimerModeRef = useRef<'live' | 'idle' | null>(null);
   const reconcileStructuredLayoutRef = useRef<() => void>(() => undefined);
 
   const cancelScheduledStructuredReflow = useCallback(() => {
@@ -664,6 +667,7 @@ export const FlowEditor = ({
       window.clearTimeout(structuredReflowTimerRef.current);
       structuredReflowTimerRef.current = null;
     }
+    structuredReflowTimerModeRef.current = null;
   }, []);
 
   const reconcileStructuredLayout = useCallback(() => {
@@ -677,33 +681,42 @@ export const FlowEditor = ({
   const scheduleStructuredLayoutReconcile = useCallback(() => {
     if (!hasStructuredSpanRef.current) return;
     structuredLayoutDirtyRef.current = true;
-    cancelScheduledStructuredReflow();
     if (!editingStructuredTextRef.current) {
       reconcileStructuredLayout();
       return;
     }
 
-    // Preserve native input during a typing burst. Recompose only after a
-    // generous quiet interval, increased for expensive pages. The prior
-    // short timeout regressed WebKit typing; this is a bounded idle policy,
-    // not synchronous whole-page composition on every keystroke.
     const lastBuildMs = Number(rootRef.current?.querySelector(
       '[data-document-span-layout]'
     )?.getAttribute('data-last-layout-build-duration-ms')) || 0;
-    const delay = Math.min(4000, Math.max(1200, lastBuildMs * 4));
+    const policy = getStructuredReflowPolicy(lastBuildMs);
+    const mode = policy.liveDelayMs === null ? 'idle' : 'live';
+    const delay = policy.liveDelayMs ?? policy.idleDelayMs;
+
+    // A live timer is a throttle, not a debounce: more characters update the
+    // authoritative PM document without postponing the scheduled composition.
+    // Expensive pages instead retain the proven quiet-interval debounce.
+    if (mode === 'live' && structuredReflowTimerModeRef.current === 'live') return;
+    cancelScheduledStructuredReflow();
+
     const reflowWhenReady = () => {
       structuredReflowTimerRef.current = null;
+      structuredReflowTimerModeRef.current = null;
       const activeEditor = editorInstanceRef.current;
       if (!activeEditor || activeEditor.isDestroyed || !hasStructuredSpanRef.current) return;
+      if (!structuredLayoutDirtyRef.current) return;
       if (activeEditor.view.composing) {
+        // Never rebuild the native viewport in the middle of an IME session.
+        structuredReflowTimerModeRef.current = mode;
         structuredReflowTimerRef.current = window.setTimeout(reflowWhenReady, delay);
         return;
       }
-      // A recomposed fragment may have different boundaries. Resolve from
-      // the authoritative PM selection, not the old clicked fragment ID.
+      // New fragments can have different authored boundaries. The selection
+      // remains in PM; the compositor resolves its new visual owner.
       setActiveTextFragmentId(null);
       reconcileStructuredLayout();
     };
+    structuredReflowTimerModeRef.current = mode;
     structuredReflowTimerRef.current = window.setTimeout(reflowWhenReady, delay);
   }, [cancelScheduledStructuredReflow, reconcileStructuredLayout]);
 
@@ -832,10 +845,8 @@ export const FlowEditor = ({
 
   const scheduleOverflowMeasure = useCallback(() => {
     if (typeof window === 'undefined') return;
-    // While the live ProseMirror surface owns text feedback, the canonical
-    // structured layout and its overflow status are intentionally frozen.
-    // Mutation/resize callbacks can be noisy during typing; remember that a
-    // measurement is needed and perform one when text editing ends.
+    // While typing, measure overflow only after canonical recomposition.
+    // Mutation/resize callbacks from the native source are not layout inputs.
     if (editingStructuredTextRef.current) {
       overflowMeasurePendingRef.current = true;
       return;
@@ -1027,6 +1038,24 @@ export const FlowEditor = ({
           createdDocument
         );
         blockStructureDocumentRef.current = createdDocument;
+      },
+      onTransaction: ({ editor: updatedEditor, transaction }) => {
+        if (!transaction.docChanged || transaction.getMeta('preventUpdate') !== true) return;
+        // Hydration and document history can replace the whole ProseMirror
+        // story without onUpdate. The old fragments no longer own its ranges.
+        const hadStructuredSpan = hasStructuredSpanRef.current;
+        const doc = updatedEditor.state.doc;
+        const hasStructuredSpan = documentHasStructuredSpan(updatedEditor);
+        structuredSpanByDocumentRef.current.set(doc, hasStructuredSpan);
+        hasStructuredSpanRef.current = hasStructuredSpan;
+        imageIdentitySignatureRef.current = documentImageIdentitySignature(doc);
+        blockStructureSignatureRef.current = documentBlockStructureSignature(doc);
+        blockStructureDocumentRef.current = doc;
+        if (hadStructuredSpan || hasStructuredSpan) {
+          setActiveTextFragmentId(null);
+          structuredLayoutDirtyRef.current = true;
+          reconcileStructuredLayoutRef.current();
+        }
       },
       onUpdate: ({ editor: updatedEditor, transaction }) => {
         const transactionStartedAt = typeof performance === 'undefined'
