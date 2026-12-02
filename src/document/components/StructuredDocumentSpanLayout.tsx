@@ -3176,6 +3176,7 @@ export const StructuredDocumentSpanLayout = ({
 
     const clearActiveViewport = () => {
       delete viewport.dataset.documentLiveViewportReady;
+      delete viewport.dataset.documentLiveTextPaint;
       clearCanonicalFragmentMask();
       viewport.style.left = '';
       viewport.style.top = '';
@@ -3323,9 +3324,26 @@ export const StructuredDocumentSpanLayout = ({
         alignmentOffset,
       };
       viewport.style.overflow = 'hidden';
-      // Commit the handoff together: the native editor replaces only the
-      // measured fragment, never an unmasked copy during recomposition.
-      syncCanonicalFragmentMask();
+      // Focus and text paint are separate. Until the author changes the
+      // document, the canonical fragment already has the right glyphs and
+      // positions. Use native input for the caret/selection without repainting
+      // the same text. Hand off paint only while the composition is stale.
+      const hasLiveGlyphs = finalLiveRangeRect && finalLiveRangeRect.width > 0
+        && finalLiveRangeRect.height > 0
+        && finalLiveRangeRect.right > viewportClientRect.left
+        && finalLiveRangeRect.left < viewportClientRect.right
+        && finalLiveRangeRect.bottom > viewportClientRect.top
+        && finalLiveRangeRect.top < viewportClientRect.bottom;
+      const liveRangeIsEmpty = liveRange != null && liveRange.from === liveRange.to;
+      const shouldPaintLiveText = model.sourceDoc !== editor.state.doc
+        && (hasLiveGlyphs || liveRangeIsEmpty);
+      if (shouldPaintLiveText) {
+        syncCanonicalFragmentMask();
+        viewport.dataset.documentLiveTextPaint = 'true';
+      } else {
+        if (canonicalMaskSignature !== null) clearCanonicalFragmentMask();
+        delete viewport.dataset.documentLiveTextPaint;
+      }
       viewport.dataset.documentLiveViewportReady = 'true';
       const activeEditRect = {
         left: targetClientRect.left,
@@ -3336,7 +3354,7 @@ export const StructuredDocumentSpanLayout = ({
       root.dataset.activeEditFragmentId = activeFragment.id;
       root.dataset.activeEditColumn = String(activeFragment.columnIndex);
       root.dataset.activeEditRegionId = activeFragment.segmentId;
-      root.dataset.activeEditMaskedFragmentId = activeEditFragmentIds[0] || '';
+      root.dataset.activeEditMaskedFragmentId = shouldPaintLiveText ? activeFragment.id : '';
       root.dataset.activeEditPmRange = liveRange
         ? JSON.stringify(liveRange)
         : '';

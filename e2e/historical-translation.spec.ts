@@ -75,9 +75,18 @@ test('paints only one copy of the active text on the zoomed landscape page', asy
   await page.keyboard.type('The two photographs stay in place as I type.', { delay: 15 });
   const masked = layout.locator('[data-document-active-edit-fragment="true"]');
   const live = page.locator('[data-document-live-viewport-ready="true"]');
-  await expect(masked).toHaveCount(1);
-  await expect(masked).toHaveCSS('opacity', '0');
   await expect(live).toHaveCSS('opacity', '1');
+  await expect.poll(() => layout.evaluate((root) => {
+    const viewport = root.parentElement!.querySelector<HTMLElement>(
+      '[data-document-live-viewport-ready="true"]'
+    )!;
+    const painted = viewport.dataset.documentLiveTextPaint === 'true';
+    const hidden = root.querySelectorAll('[data-document-active-edit-fragment="true"]');
+    const body = viewport.querySelector('.document-flow-prosemirror')!;
+    return painted
+      ? hidden.length === 1 && getComputedStyle(hidden[0]).opacity === '0'
+      : hidden.length === 0 && getComputedStyle(body).webkitTextFillColor === 'rgba(0, 0, 0, 0)';
+  })).toBe(true);
   await expect(body).toContainText('The two photographs stay in place as I type.');
   await expect(photos.first()).toBeVisible();
 
@@ -88,4 +97,39 @@ test('paints only one copy of the active text on the zoomed landscape page', asy
   const printed = layout.locator('[data-document-fragment-id]')
     .filter({ hasText: 'The two photographs stay in place as I type.' });
   await expect(printed).toHaveCSS('opacity', '1');
+});
+
+test('clicking existing text keeps it painted before any keystroke', async ({ page }) => {
+  await page.setViewportSize({ width: 1220, height: 850 });
+  await page.goto('/');
+  await page.getByTestId('dashboard-new-historical-translation').click();
+  await page.getByTestId('document-page-tab-1').click();
+  await page.getByRole('button', { name: 'Landscape orientation' }).click();
+  const zoom = page.getByTestId('document-zoom-indicator');
+  for (let i = 0; i < 8 && Number.parseInt((await zoom.textContent()) || '0', 10) > 55; i += 1) {
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+  }
+  const layout = page.locator('[data-document-span-layout]');
+  const body = page.locator('.document-flow-prosemirror');
+  const photo = layout.locator('.document-span-layout__image-slot .document-image__frame').first();
+  const sample = 'This text must stay visible when I click.';
+  await layout.locator('[data-document-region-id]').first().click({ position: { x: 7, y: 6 } });
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText(sample);
+  await photo.click({ force: true });
+  await expect(layout).toHaveAttribute('data-text-editing', 'false');
+  const fragment = layout.locator('[data-document-fragment-id]').filter({ hasText: sample });
+  await expect(fragment).toHaveText(sample);
+  await fragment.click({ position: { x: 12, y: 5 } });
+  await expect(body).toBeFocused();
+  await expect(page.locator('[data-document-live-viewport-ready="true"]')).toHaveCount(1);
+  await expect(fragment).toHaveCSS('opacity', '1');
+  await expect(fragment).toHaveCSS('color', 'rgb(31, 28, 24)');
+  await expect(body).toHaveCSS('-webkit-text-fill-color', 'rgba(0, 0, 0, 0)');
+  await expect(body).toHaveCSS('caret-color', 'rgb(63, 81, 181)');
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' Still editable.');
+  await expect(body).toContainText(sample + ' Still editable.');
+  await photo.click({ force: true });
+  await expect(fragment).toHaveText(sample + ' Still editable.');
 });

@@ -1497,6 +1497,20 @@
   pointer-events: none;
 }
 
+/* The caret and native selection stay interactive while the unchanged
+   canonical text paints. Suppress native glyphs, including inline colors,
+   without hiding the contenteditable or its selection background. */
+.document-flow-editor[data-document-presentation-state="structured-text-editing"]
+  .document-flow-editor__active-fragment-viewport:not([data-document-live-text-paint="true"])
+  .document-flow-prosemirror,
+.document-flow-editor[data-document-presentation-state="structured-text-editing"]
+  .document-flow-editor__active-fragment-viewport:not([data-document-live-text-paint="true"])
+  .document-flow-prosemirror * {
+  -webkit-text-fill-color: transparent !important;
+  text-decoration-color: transparent !important;
+  text-shadow: none !important;
+}
+
 .document-flow-editor[data-document-presentation-state="structured-text-editing"]
   .document-flow-editor__active-fragment-viewport
   .document-flow-editor__content {
