@@ -1483,6 +1483,20 @@
   pointer-events: auto;
 }
 
+/* A focused native editor must not paint until geometry identifies the
+   exact canonical fragment it replaces. Opacity preserves focus and layout. */
+.document-flow-editor[data-document-presentation-state="structured-text-editing"]
+  .document-flow-editor__active-fragment-viewport:not([data-document-live-viewport-ready="true"]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.document-flow-editor[data-document-presentation-state="structured-text-editing"]
+  .document-flow-editor__active-fragment-viewport:not([data-document-live-viewport-ready="true"])
+  :is(.document-flow-editor__content, .document-flow-prosemirror) {
+  pointer-events: none;
+}
+
 .document-flow-editor[data-document-presentation-state="structured-text-editing"]
   .document-flow-editor__active-fragment-viewport
   .document-flow-editor__content {
@@ -1602,6 +1616,14 @@
 .document-spanning-layout[data-text-editing="true"]
   .document-span-layout__text-column > * {
   color: #1f1c18 !important;
+}
+
+/* Mask the entire composed fragment as a paint layer, not just its color.
+   This keeps its measurements and hit positions but suppresses styled glyphs. */
+.document-spanning-layout[data-text-editing="true"]
+  .document-span-layout__text-column
+  [data-document-fragment-id][data-document-active-edit-fragment="true"] {
+  opacity: 0;
 }
 
 .document-spanning-layout[data-text-editing="true"]
