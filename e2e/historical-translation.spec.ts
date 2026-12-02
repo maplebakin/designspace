@@ -54,3 +54,38 @@ test('edits and reopens page 50 without moving the source photographs', async ({
   await expect(body.locator('p').first()).toHaveText(sample);
   await expect(media).toHaveCount(2);
 });
+
+test('paints only one copy of the active text on the zoomed landscape page', async ({ page }) => {
+  await page.setViewportSize({ width: 1220, height: 850 });
+  await page.goto('/');
+  await page.getByTestId('dashboard-new-historical-translation').click();
+  await page.getByTestId('document-page-tab-1').click();
+  await page.getByRole('button', { name: 'Landscape orientation' }).click();
+  const zoom = page.getByTestId('document-zoom-indicator');
+  for (let i = 0; i < 8 && Number.parseInt((await zoom.textContent()) || '0', 10) > 55; i += 1) {
+    await page.getByRole('button', { name: 'Zoom out' }).click();
+  }
+  expect(Number.parseInt((await zoom.textContent()) || '100', 10)).toBeLessThanOrEqual(55);
+  const layout = page.locator('[data-document-span-layout]');
+  const photos = layout.locator('[data-layout-role="occupied-columns"] .document-image__media');
+  await expect(photos).toHaveCount(2);
+  await layout.locator('[data-document-region-id]').first().click({ position: { x: 7, y: 6 } });
+  const body = page.locator('.document-flow-prosemirror');
+  await expect(body).toBeFocused();
+  await page.keyboard.type('The two photographs stay in place as I type.', { delay: 15 });
+  const masked = layout.locator('[data-document-active-edit-fragment="true"]');
+  const live = page.locator('[data-document-live-viewport-ready="true"]');
+  await expect(masked).toHaveCount(1);
+  await expect(masked).toHaveCSS('opacity', '0');
+  await expect(live).toHaveCSS('opacity', '1');
+  await expect(body).toContainText('The two photographs stay in place as I type.');
+  await expect(photos.first()).toBeVisible();
+
+  await layout.locator('.document-span-layout__image-slot .document-image__frame').first().click({ force: true });
+  await expect(layout).toHaveAttribute('data-text-editing', 'false');
+  await expect(live).toHaveCount(0);
+  await expect(masked).toHaveCount(0);
+  const printed = layout.locator('[data-document-fragment-id]')
+    .filter({ hasText: 'The two photographs stay in place as I type.' });
+  await expect(printed).toHaveCSS('opacity', '1');
+});

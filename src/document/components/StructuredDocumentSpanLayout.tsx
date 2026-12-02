@@ -3175,6 +3175,7 @@ export const StructuredDocumentSpanLayout = ({
     };
 
     const clearActiveViewport = () => {
+      delete viewport.dataset.documentLiveViewportReady;
       clearCanonicalFragmentMask();
       viewport.style.left = '';
       viewport.style.top = '';
@@ -3203,12 +3204,18 @@ export const StructuredDocumentSpanLayout = ({
         clearActiveViewport();
         return;
       }
-      syncCanonicalFragmentMask();
       const fragmentsById = new Map(
         model.textFragments.map((fragment) => [fragment.id, fragment])
       );
       const activeFragment = fragmentsById.get(activeEditFragmentIds[0]);
       if (!activeFragment) {
+        clearActiveViewport();
+        return;
+      }
+      const canonicalFragment = Array.from(root.querySelectorAll<HTMLElement>(
+        '[data-document-fragment-id]'
+      )).find((fragment) => fragment.dataset.documentFragmentId === activeFragment.id);
+      if (!canonicalFragment) {
         clearActiveViewport();
         return;
       }
@@ -3264,10 +3271,7 @@ export const StructuredDocumentSpanLayout = ({
           { blockIndex: currentFragmentBlockIndex, fragmentFrom, fragmentTo }
         ).setMeta('addToHistory', false));
       }
-      const canonicalFragment = Array.from(root.querySelectorAll<HTMLElement>(
-        '[data-document-fragment-id]'
-      )).find((fragment) => fragment.dataset.documentFragmentId === activeFragment.id);
-      const paintedFragmentRect = canonicalFragment?.getBoundingClientRect();
+      const paintedFragmentRect = canonicalFragment.getBoundingClientRect();
       const targetClientRect = continuation && paintedFragmentRect
         && paintedFragmentRect.width > 0 && paintedFragmentRect.height > 0
         ? {
@@ -3319,6 +3323,10 @@ export const StructuredDocumentSpanLayout = ({
         alignmentOffset,
       };
       viewport.style.overflow = 'hidden';
+      // Commit the handoff together: the native editor replaces only the
+      // measured fragment, never an unmasked copy during recomposition.
+      syncCanonicalFragmentMask();
+      viewport.dataset.documentLiveViewportReady = 'true';
       const activeEditRect = {
         left: targetClientRect.left,
         top: targetClientRect.top,
