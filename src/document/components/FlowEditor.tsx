@@ -1,3 +1,4 @@
+import { findNativeDocumentOverflow } from '../services/documentOverflowPagination';
 import {
   useCallback,
   useEffect,
@@ -506,6 +507,7 @@ export interface FlowEditorProps {
   onDeleteFlowImage?: (editor: Editor, imageId: string) => boolean;
   onPasteDispatch?: DocumentPasteDispatcher;
   onDropDispatch?: DocumentDropDispatcher;
+  onTextOverflow?: (editor: Editor, sourceDoc: ProseMirrorNode, from: number) => void;
   onOverflowChange?: (overflowing: boolean) => void;
 }
 
@@ -626,6 +628,7 @@ export const FlowEditor = ({
   onDeleteFlowImage,
   onPasteDispatch,
   onDropDispatch,
+  onTextOverflow,
   onOverflowChange,
 }: FlowEditorProps) => {
   const normalizedDropCap = useMemo(
@@ -782,7 +785,8 @@ export const FlowEditor = ({
     onDeleteFlowImage,
     onPasteDispatch,
     onDropDispatch,
-    onOverflowChange,
+    onTextOverflow,
+  onOverflowChange,
     viewScale,
     columnCount,
     columnGapPx,
@@ -802,7 +806,8 @@ export const FlowEditor = ({
     onDeleteFlowImage,
     onPasteDispatch,
     onDropDispatch,
-    onOverflowChange,
+    onTextOverflow,
+  onOverflowChange,
     viewScale,
     columnCount,
     columnGapPx,
@@ -840,6 +845,14 @@ export const FlowEditor = ({
         structuredOverflowing,
       });
       callbacksRef.current.onOverflowChange?.(overflowing);
+      const editor = editorInstanceRef.current;
+      if (
+        overflowing && editor?.isFocused && !editor.isDestroyed && !editor.view.composing
+        && !hasStructuredSpanRef.current && callbacksRef.current.onTextOverflow
+      ) {
+        const from = findNativeDocumentOverflow(editor);
+        if (from !== null) callbacksRef.current.onTextOverflow(editor, editor.state.doc, from);
+      }
     }
   ), []);
 
@@ -847,7 +860,7 @@ export const FlowEditor = ({
     if (typeof window === 'undefined') return;
     // While typing, measure overflow only after canonical recomposition.
     // Mutation/resize callbacks from the native source are not layout inputs.
-    if (editingStructuredTextRef.current) {
+    if (hasStructuredSpanRef.current && editingStructuredTextRef.current) {
       overflowMeasurePendingRef.current = true;
       return;
     }
@@ -1613,6 +1626,7 @@ export const FlowEditor = ({
             }
             return committed;
           }}
+          onTextOverflowLayout={onTextOverflow}
           onEditText={(position, fragmentId) => {
             enteringStructuredTextRef.current = true;
             editingStructuredTextRef.current = true;
