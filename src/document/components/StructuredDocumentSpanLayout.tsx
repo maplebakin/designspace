@@ -621,6 +621,8 @@ export type MultiDocumentSpanLayoutModel = {
   availableHeightPx: number;
   layoutContentHeightPx: number;
   overflowing: boolean;
+  textOverflowFrom: number | null;
+  sourceDoc: ProseMirrorNode;
   unresolvedCollisionIds: readonly string[];
   structuredMeasurementCount: number;
   structuredMeasurementDurationMs: number;
@@ -2125,6 +2127,8 @@ export const buildMultiDocumentSpanLayoutModel = (
       availableHeightPx: safeHeight,
       layoutContentHeightPx: safeHeight + overflowHeightPx,
       overflowing,
+      textOverflowFrom: remaining[0] ? getElementDocumentTextRange(remaining[0])?.from ?? null : null,
+      sourceDoc: editor.state.doc,
       unresolvedCollisionIds: [...unresolvedCollisionIds].sort(),
       structuredMeasurementCount: measurementDiagnostics.count,
       structuredMeasurementDurationMs: measurementDiagnostics.durationMs,
@@ -2174,6 +2178,7 @@ type StructuredDocumentSpanLayoutProps = {
     xOffsetPx: number
   ) => boolean;
   onEditText: (position?: number, fragmentId?: string | null) => void;
+  onTextOverflowLayout?: (editor: Editor, sourceDoc: ProseMirrorNode, from: number) => void;
 };
 
 type StructuredInteractionIntent = {
@@ -2608,6 +2613,7 @@ export const StructuredDocumentSpanLayout = ({
   onCommitImagePosition,
   onCommitImageSize,
   onEditText,
+  onTextOverflowLayout,
 }: StructuredDocumentSpanLayoutProps) => {
   const [previewOverrides, setPreviewOverrides] = useState<
     Record<string, Partial<DocumentImageAttributes>>
@@ -2728,6 +2734,19 @@ export const StructuredDocumentSpanLayout = ({
       language,
     ]
   );
+
+  useEffect(() => {
+    if (!model || model.textOverflowFrom === null || !onTextOverflowLayout) return;
+    if (Object.keys(previewOverrides).length > 0) return;
+    const overflowFrom = model.textOverflowFrom;
+    const frame = window.requestAnimationFrame(() => {
+      const height = layoutRef.current
+        ?.closest<HTMLElement>('.document-flow-editor')?.clientHeight;
+      if (!height || Math.abs(height - model.availableHeightPx) > 1) return;
+      onTextOverflowLayout(editor, model.sourceDoc, overflowFrom);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editor, model, onTextOverflowLayout, previewOverrides]);
 
   // Between canonical builds, map doc-changing transactions so fragment
   // ownership follows authored positions without rebuilding on every key.

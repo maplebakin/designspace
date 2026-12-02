@@ -1464,6 +1464,9 @@
   .document-flow-editor__active-fragment-viewport,
 .document-flow-editor[data-document-presentation-state="ordinary-text-editing"]
   .document-flow-editor__active-fragment-viewport {
+  /* Native columns need a definite height to flow against the physical page,
+     rather than letting the editor grow with its text in one column. */
+  height: 100%;
   pointer-events: auto;
 }
 

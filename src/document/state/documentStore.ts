@@ -148,6 +148,12 @@ type DocumentStoreState = {
   updateFolioSettings: (update: Partial<DocumentFolioSettings>) => void;
   selectPage: (index: number) => void;
   addPage: () => void;
+  insertOverflowContinuation: (
+    pageId: string,
+    before: DocumentContentJson,
+    after: DocumentContentJson,
+    follow: boolean,
+  ) => string | null;
   duplicatePage: (index?: number) => void;
   insertPageLayout: (layout: DocumentProjectPayload) => void;
   removePage: (index?: number) => void;
@@ -1494,6 +1500,44 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => ({
     markDirty(set);
   },
 
+  insertOverflowContinuation: (pageId, before, after, follow) => {
+    const state = get();
+    const project = state.project;
+    if (!project) return null;
+    const index = getActivePageIndex(project);
+    const source = project.pages[index];
+    if (!source || source.id !== pageId) return null;
+    const continuation = {
+      ...createPageAfter(source, `Page ${project.pages.length + 1}`),
+      bodyContent: normalizeDocumentContentStylesMeasured(after, 'body'),
+      suppressTitle: true,
+      dropCap: { ...source.dropCap, enabled: false },
+    };
+    const pages = [...project.pages];
+    pages.splice(index, 1, {
+      ...source,
+      bodyContent: normalizeDocumentContentStylesMeasured(before, 'body'),
+    }, continuation);
+    set({
+      // Commit both halves and the insertion together. Never save a project
+      // with one half missing or briefly duplicated across two pages.
+      project: {
+        ...project,
+        pages,
+        activePageIndex: follow ? index + 1 : index,
+      },
+      ...(follow ? {
+        interactionMode: createDocumentIdleMode(state.sessionIdentity, continuation.id),
+        isReferenceAdjustMode: false,
+        selectedOverlayId: null,
+        selectedFlowImageId: null,
+      } : {}),
+      isOverflowing: false,
+    });
+    markDirty(set);
+    return continuation.id;
+  },
+
   duplicatePage: (requestedIndex) => {
     flushDocumentLiveDrafts();
     const project = get().project;
@@ -2062,7 +2106,9 @@ export const useDocumentStore = create<DocumentStoreState>((set, get) => ({
     }
     set({ selectedFlowImageId: null });
   },
-  setOverflowing: (isOverflowing) => set({ isOverflowing }),
+  setOverflowing: (isOverflowing) => {
+    if (get().isOverflowing !== isOverflowing) set({ isOverflowing });
+  },
   setToastMessage: (toastMessage) => set({ toastMessage }),
 
   flushAutosave: async (options) => {

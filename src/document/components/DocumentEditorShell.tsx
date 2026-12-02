@@ -1,3 +1,6 @@
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { ReplaceStep } from '@tiptap/pm/transform';
+import { splitDocumentOverflow } from '../services/documentOverflowPagination';
 import { PublishingPanel } from './PublishingPanel';
 import { DocumentReview } from './DocumentReview';
 import { deliverFile } from '../../editor/services/fileDeliveryService';
@@ -658,9 +661,36 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
   const titleEditorRef = useRef<Editor | null>(null);
   const bodyEditorRef = useRef<Editor | null>(null);
   const [bodyEditorForInspector, setBodyEditorForInspector] = useState<Editor | null>(null);
+  const paginationCandidateRef = useRef<ProseMirrorNode | null>(null);
+  const continuationFocusRef = useRef<{
+    pageId: string;
+    from: number;
+    to: number;
+  } | null>(null);
   const handleBodyEditorReady = useCallback((editor: Editor | null) => {
     bodyEditorRef.current = editor;
     setBodyEditorForInspector(editor);
+    const pending = continuationFocusRef.current;
+    if (!editor || !pending) return;
+    // EditorContent can still be reparenting ProseMirror's view when its
+    // editor-ready callback runs. Restore the caret after that DOM commit.
+    window.requestAnimationFrame(() => {
+      if (
+        editor.isDestroyed
+        || bodyEditorRef.current !== editor
+        || continuationFocusRef.current !== pending
+        || editor.view.dom.closest<HTMLElement>('[data-page-id]')?.dataset.pageId !== pending.pageId
+      ) return;
+      continuationFocusRef.current = null;
+      paginationCandidateRef.current = editor.state.doc;
+      const max = Math.max(1, editor.state.doc.content.size - 1);
+      editor.commands.setTextSelection({
+        from: Math.max(1, Math.min(pending.from, max)),
+        to: Math.max(1, Math.min(pending.to, max)),
+      });
+      editor.view.dom.focus({ preventScroll: true });
+      editor.view.focus();
+    });
   }, []);
   const [publishingGrayscale, setPublishingGrayscale] = useState(false);
   const [reviewProject, setReviewProject] = useState<import('../../editor/project/projectSchema').DocumentProjectPayload | null>(null);
@@ -2087,6 +2117,11 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
       );
 
       if (!imageStateTransaction) {
+        if (region === 'body') {
+          paginationCandidateRef.current = transaction.steps.some((step) => step instanceof ReplaceStep)
+            ? bodyEditorRef.current?.state.doc ?? null
+            : null;
+        }
         queuePendingTextDraft(pageId, region, content);
         notifyCommittedStructuredContent(
           onCommittedMutation,
@@ -2109,6 +2144,55 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
     onCommittedMutation,
     queuePendingTextDraft,
   ]);
+
+  const overflowPageId = page?.id;
+  const handleBodyTextOverflow = useCallback((
+    editor: Editor,
+    measuredDoc: ProseMirrorNode,
+    from: number,
+  ) => {
+    if (
+      !overflowPageId
+      || !editor.isFocused
+      || editor !== bodyEditorRef.current
+      || editor.isDestroyed
+      || editor.view.composing
+      || editor.state.doc !== measuredDoc
+      || paginationCandidateRef.current !== measuredDoc
+      || !(editor.state.selection instanceof TextSelection)
+    ) return;
+    const split = splitDocumentOverflow(
+      measuredDoc, from, Boolean(titleEditorRef.current?.state.doc.textContent.trim()),
+    );
+    if (!split) return; // An oversized indivisible block must not create an endless stack.
+    const selection = editor.state.selection;
+    const nextFrom = split.continuationPosition(selection.from);
+    const nextTo = split.continuationPosition(selection.to);
+    // Do not disturb a selection that crosses the proposed page boundary.
+    if ((nextFrom === null) !== (nextTo === null)) return;
+    const follow = nextFrom !== null && nextTo !== null;
+    paginationCandidateRef.current = null;
+    pendingTextDraftsRef.current.delete(overflowPageId + ':body');
+    flushPendingTextDrafts();
+    const nextId = useDocumentStore.getState().insertOverflowContinuation(
+      overflowPageId, split.before.toJSON(), split.after.toJSON(), follow,
+    );
+    if (!nextId) return;
+    if (follow) {
+      continuationFocusRef.current = { pageId: nextId, from: nextFrom, to: nextTo };
+    } else {
+      const previousMax = Math.max(1, split.before.content.size - 1);
+      const tr = editor.state.tr.replaceWith(0, measuredDoc.content.size, split.before.content)
+        .setMeta('preventUpdate', true)
+        .setMeta('addToHistory', false);
+      tr.setSelection(TextSelection.between(
+        tr.doc.resolve(Math.min(selection.anchor, previousMax)),
+        tr.doc.resolve(Math.min(selection.head, previousMax)),
+      ));
+      editor.view.dispatch(tr);
+    }
+    notifyCommittedPageCommand(onCommittedMutation, 'add-page', nextId);
+  }, [flushPendingTextDrafts, onCommittedMutation, overflowPageId]);
 
   const selectedOverlay = page?.overlayObjects.find(
     (object) => object.id === selectedOverlayId
@@ -4612,6 +4696,7 @@ export const DocumentEditorShell: React.FC<DocumentEditorShellProps> = ({
                   onDeleteFlowImage={commitFlowImageRemoval}
                   onPasteDispatch={handlePasteDispatch}
                   onDropDispatch={handleDropDispatch}
+                  onTextOverflow={handleBodyTextOverflow}
                   onOverflowChange={setOverflowing}
                 />
               )}
