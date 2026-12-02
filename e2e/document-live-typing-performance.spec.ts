@@ -183,7 +183,7 @@ const readLatencyDiagnostics = async (page: Page) => page.evaluate(() => {
 test.describe('structured live typing performance', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
-  test('keeps live typing immediate and defers structured composition', async ({ page }) => {
+  test('keeps live typing immediate while bounding structured composition', async ({ page }) => {
     test.slow();
     await openStructuredReconstruction(page);
     await addPhoto(page, 'typing-photo-a.png');
@@ -237,16 +237,17 @@ test.describe('structured live typing performance', () => {
     expect(afterLatency.counters.lifecycleSubscriberInvocations
       - beforeLatency.counters.lifecycleSubscriberInvocations).toBeLessThanOrEqual(2);
 
-    // Leaving the live text owner remains an immediate reconciliation boundary.
-    // The short pause above is intentionally below the idle-reflow threshold.
+    // The final composition must contain all text, whether the last live
+    // refresh already completed or leaving the editor flushes pending work.
     await leaveStructuredTextEditing(page);
-    await expect.poll(async () => (await readTypingDiagnostics(page)).modelBuildCount)
-      .toBeGreaterThan(after.modelBuildCount);
+    await expect.poll(async () => (
+      await page.locator('[data-document-span-layout] [data-document-fragment-id]').allTextContents()
+    ).join('')).toContain(sentence.trim());
     await expect(page.locator('.document-flow-prosemirror'))
       .toContainText(sentence);
   });
 
-  test('keeps a five-second burst live and postpones both composition and autosave', async ({ page }) => {
+  test('keeps a five-second burst responsive and postpones autosave while bounding composition', async ({ page }) => {
     test.slow();
     await openStructuredReconstruction(page);
     await addPhoto(page, 'long-typing-photo-a.png');
@@ -270,7 +271,8 @@ test.describe('structured live typing performance', () => {
     const duringBurst = await readTypingDiagnostics(page);
     const duringBurstStateChurn = await readStateChurnDiagnostics(page);
     expect(duringBurst.inputCount - layout.inputCount).toBe(burst.length);
-    expect(duringBurst.modelBuildCount).toBe(layout.modelBuildCount);
+    expect(duringBurst.modelBuildCount - layout.modelBuildCount)
+      .toBeLessThan(burst.length / 2);
     expect(duringBurstStateChurn.projectReplacements)
       .toBe(beforeStateChurn.projectReplacements);
     expect(duringBurstStateChurn.updatePage)
@@ -296,8 +298,9 @@ test.describe('structured live typing performance', () => {
     });
 
     await leaveStructuredTextEditing(page);
-    await expect.poll(async () => (await readTypingDiagnostics(page)).modelBuildCount)
-      .toBeGreaterThan(duringBurst.modelBuildCount);
+    await expect.poll(async () => (
+      await page.locator('[data-document-span-layout] [data-document-fragment-id]').allTextContents()
+    ).join('')).toContain(burst.trim());
     await expect.poll(async () => Number(
       await page.getByTestId('unified-project-header')
         .getAttribute('data-autosave-invocations')
@@ -338,6 +341,59 @@ test.describe('structured live typing performance', () => {
     }
     await page.keyboard.type('Continued');
     await expect(body).toContainText('ReflowProbe Continued');
+  });
+
+  test('updates canonical text before a sustained typing burst ends', async ({ page }) => {
+    test.slow();
+    await openStructuredReconstruction(page);
+    await addPhoto(page, 'continuous-reflow-photo.png');
+    await configureSelectedPhoto(page, 'span-2');
+    await enterStructuredTextEditing(page);
+
+    const layout = page.locator('[data-document-span-layout]');
+    const body = page.locator('.document-flow-prosemirror');
+    await body.press('ControlOrMeta+Home');
+    const frame = page.locator('.document-span-layout__image-slot .document-image__frame').first();
+    const photoBefore = await frame.boundingBox();
+    expect(photoBefore).not.toBeNull();
+
+    // Observe the real composed page throughout the keyboard burst, without
+    // introducing an idle gap by polling between groups of keystrokes.
+    await layout.evaluate((root) => {
+      const host = root.closest('[data-testid="document-flow-editor"]')!;
+      const baseline = Number(host.getAttribute('data-typing-input-count'));
+      const observer = new MutationObserver(() => {
+        const count = Number(host.getAttribute('data-typing-input-count')) - baseline;
+        const painted = Array.from(root.querySelectorAll('[data-document-fragment-id]'))
+          .map((fragment) => fragment.textContent || '').join('');
+        if (count > 8 && count < 75 && painted.includes('LiveFlowProbe')
+          && root.getAttribute('data-text-editing') === 'true') {
+          root.setAttribute('data-test-live-reflow-observed', 'true');
+          observer.disconnect();
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true, characterData: true });
+    });
+    const before = await readTypingDiagnostics(page);
+    const burst = 'LiveFlowProbe The surrounding columns must update before the author finishes this sentence. ';
+    await page.keyboard.type(burst, { delay: 45 });
+    const after = await readTypingDiagnostics(page);
+    expect(after.inputCount - before.inputCount).toBe(burst.length);
+    await expect(layout).toHaveAttribute('data-test-live-reflow-observed', 'true');
+    expect(after.modelBuildCount).toBeGreaterThan(before.modelBuildCount);
+    expect(after.modelBuildCount - before.modelBuildCount).toBeLessThan(burst.length / 2);
+    await expect(body).toBeFocused();
+    await expect(layout).toHaveAttribute('data-text-editing', 'true');
+    await expect.poll(async () => (
+      await layout.locator('[data-document-fragment-id]').allTextContents()
+    ).join(''), { timeout: 10_000 }).toContain(burst.trim());
+    const photoAfter = await frame.boundingBox();
+    expect(photoAfter).not.toBeNull();
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(photoAfter![key] - photoBefore![key])).toBeLessThan(2);
+    }
+    await page.keyboard.type('StillEditing');
+    await expect(body).toContainText('StillEditing');
   });
 
 });

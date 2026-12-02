@@ -962,14 +962,27 @@ const createStructuredContentMeasurer = (
   });
   document.body.appendChild(host);
 
+  // Repeated candidate measurements occur when allocating and describing
+  // fragments. Reuse exact text measurements inside this one synchronous
+  // build only. Never cache image geometry or carry results across font,
+  // typography, zoom or asset changes.
+  const textMeasurements = new Map<string, number>();
   return {
     measure: (elements, widthPx) => {
       if (elements.length === 0) return 0;
       const startedAt = typeof performance === 'undefined'
         ? 0
         : performance.now();
+      const html = serializeElements(elements);
+      const cacheKey = !/<(?:img|svg|video|canvas|iframe)\b|data-image-id/i.test(html)
+        && html.length <= 12000
+        ? String(widthPx) + ':' + html
+        : null;
+      if (cacheKey !== null && textMeasurements.has(cacheKey)) {
+        return textMeasurements.get(cacheKey)!;
+      }
       host.style.width = `${Math.max(1, widthPx)}px`;
-      host.innerHTML = serializeElements(elements);
+      host.innerHTML = html;
       const measuredHeight = Math.max(
         host.scrollHeight,
         host.getBoundingClientRect().height
@@ -986,6 +999,9 @@ const createStructuredContentMeasurer = (
         diagnostics.durationMs += typeof performance === 'undefined'
           ? 0
           : performance.now() - startedAt;
+      }
+      if (cacheKey !== null && textMeasurements.size < 128) {
+        textMeasurements.set(cacheKey, result);
       }
       return result;
     },
