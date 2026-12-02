@@ -1513,6 +1513,19 @@
   column-fill: auto;
 }
 
+.document-active-fragment-line-boundary {
+  display: block;
+  height: 0;
+  width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font-size: 0;
+  line-height: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
 .document-flow-editor__content--structured-local-fragment-editing
   .document-flow-prosemirror > * {
   visibility: hidden;
@@ -1826,6 +1839,11 @@
   margin: 0 0 0.72em;
   orphans: 2;
   widows: 2;
+}
+
+.document-spanning-layout [data-document-continuation="true"] {
+  /* A continuation is not a new authored paragraph. */
+  text-indent: 0 !important;
 }
 
 .document-flow-prosemirror p:last-child,
