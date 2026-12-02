@@ -124,7 +124,15 @@ test('desktop recovery workspace requires verified backup, recovery report, and 
   });
 
   await page.goto('/');
-  await expect(page.getByTestId('recovery-workspace')).toBeVisible();
+  const workspace = page.getByTestId('recovery-workspace');
+  const disclosure = workspace.locator('summary');
+  await expect(disclosure).toBeVisible();
+  await expect(page.getByTestId('recovery-database-path')).toBeHidden();
+  await disclosure.click();
+  await expect(page.getByTestId('recovery-database-path')).toBeVisible();
+  await disclosure.click();
+  await expect(page.getByTestId('recovery-database-path')).toBeHidden();
+  await disclosure.click();
   await expect(page.getByTestId('recovery-database-path')).toContainText('http_localhost_5174.indexeddb.leveldb');
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();
   await expect(page.getByTestId('recovery-extract-precondition')).toContainText('verified backup is required');
@@ -136,6 +144,7 @@ test('desktop recovery workspace requires verified backup, recovery report, and 
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();
 
   await page.reload();
+  await disclosure.click();
   await expect(page.getByTestId('recovery-resume-status')).toContainText('Existing verified backup found');
   await expect(page.getByText('SHA-256 verified')).toBeVisible();
   await expect(page.getByTestId('recovery-create-backup')).toHaveCount(0);
@@ -149,6 +158,7 @@ test('desktop recovery workspace requires verified backup, recovery report, and 
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();
 
   await page.reload();
+  await disclosure.click();
   await expect(page.getByTestId('recovery-error')).toContainText('Previous recovery attempt failed');
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();
   await page.evaluate(() => localStorage.removeItem('mockFailRecovery'));
@@ -163,6 +173,7 @@ test('desktop recovery workspace requires verified backup, recovery report, and 
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();
 
   await page.reload();
+  await disclosure.click();
   await expect(page.getByTestId('recovery-resume-status')).toContainText('Recovery report found');
   await expect(page.getByTestId('recovery-report')).toContainText('Recovered Planner');
   await expect(page.getByTestId('recovery-delete-original')).toBeDisabled();

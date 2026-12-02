@@ -387,8 +387,8 @@ export const RecoveryWorkspace: React.FC<RecoveryWorkspaceProps> = ({ startupBlo
   // there is nothing to recover.
   if (!startupBlocked && busy !== 'detect' && candidates.length === 0 && !cleanup) return null;
 
-  return (
-    <div className="mt-4 grid gap-4" data-testid="recovery-workspace">
+  const recoverySteps = (
+    <div className="grid gap-4 px-3 pb-3 pt-1">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-100/10 p-4">
         <div>
           <strong className="text-[color:var(--ui-text)]">Design Space browser-library recovery</strong>
@@ -571,5 +571,18 @@ export const RecoveryWorkspace: React.FC<RecoveryWorkspaceProps> = ({ startupBlo
 
       {!startupBlocked && !selected && cleanup && <p className="rounded-xl bg-emerald-100/20 p-3 font-semibold text-emerald-700"><Database className="mr-2 inline h-4 w-4" />No oversized legacy origin remains.</p>}
     </div>
+  );
+
+  return (
+    <details
+      className="mb-4 mt-2 rounded-xl border border-[color:var(--ui-border)] bg-[color:var(--ui-panel)]"
+      data-testid="recovery-workspace"
+      open={startupBlocked || undefined}
+    >
+      <summary className="cursor-pointer rounded-xl px-3 py-2 text-sm font-semibold text-[color:var(--ui-text)]">
+        Browser-library recovery
+      </summary>
+      {recoverySteps}
+    </details>
   );
 };
